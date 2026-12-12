@@ -156,7 +156,7 @@ area under the curve = diện tích dưới đường cong
 continuous infusion = truyền liên tục
 ventriculitis = viêm não thất`;
 let key=load('key',''),glText=load('gl',GL0),dir=load('dir','en-vi'),fs=load('fs2',20);
-let segs=load('hist',[]).filter(s=>s.src).map(s=>s.tgt?s:Object.assign(s,{err:'Chưa dịch được'})),asrModel=load('asr',''),mtModel=load('mt','');
+let segs=load('hist',[]).filter(s=>s.src).map(s=>s.tgt?s:Object.assign(s,{err:'Chưa dịch được'})),asrModel=load('asr',''),mtModel=load('mt',''),fModel=load('fm','');
 document.documentElement.style.setProperty('--fs',fs+'px');
 
 /* glossary */
@@ -200,7 +200,7 @@ function refresh(){
 const API='https://generativelanguage.googleapis.com/v1beta/';
 const GH=()=>({'Content-Type':'application/json','x-goog-api-key':key.trim()});
 async function pickModels(){
-  if(asrModel&&mtModel)return;
+  if(asrModel&&mtModel&&fModel)return;
   const r=await fetch(API+'models?pageSize=1000',{headers:{'x-goog-api-key':key.trim()}});
   if(!r.ok)throw new Error('Key không hợp lệ hoặc chưa bật API ('+r.status+')');
   const ms=((await r.json()).models||[]).map(m=>({n:m.name.replace(/^models\//,''),g:m.supportedGenerationMethods||[]}));
@@ -209,7 +209,8 @@ async function pickModels(){
   const mt=ms.filter(m=>m.g.includes('generateContent')&&/gemini/.test(m.n)&&/flash/.test(m.n)&&!/(tts|image|live|audio|transcribe|native|robotics)/.test(m.n)).map(m=>m.n).sort(desc);
   asrModel=asr.find(n=>/transcribe-live-1/.test(n))||asr.find(n=>/transcribe-live/.test(n))||asr[0]||'gemini-3.5-transcribe-live';
   mtModel=mt.find(n=>/flash-lite/.test(n)&&!/preview/.test(n))||mt.find(n=>/flash-lite/.test(n))||mt[0]||'gemini-flash-lite-latest';
-  save('asr',asrModel);save('mt',mtModel);
+  fModel=mt.find(n=>/flash/.test(n)&&!/lite/.test(n)&&!/preview|exp/.test(n))||mt.find(n=>/flash/.test(n)&&!/lite/.test(n))||mtModel;
+  save('asr',asrModel);save('mt',mtModel);save('fm',fModel);
 }
 async function liveToken(){
   const now=Date.now();
@@ -353,7 +354,7 @@ function closeDraft(){if(cur){finish(cur);cur=null}cut=0}
 function finish(s,tries){
   if(!tries){s.draft=false;s.want=false;recent.push(...words(s.src));if(recent.length>600)recent=recent.slice(-400)}
   s.err='';draw(s);const v=++s.ver,had=!!s.tgt;let acc='';
-  tr(s.src,s.lang,ctxOf(s),had?null:c=>{acc+=c;s.tgt=acc;draw(s)})
+  trFinal(s.src,s.lang,ctxOf(s),had?null:c=>{acc+=c;s.tgt=acc;draw(s)})
     .then(t=>{if(t&&v>=s.shown){s.shown=v;s.tgt=t;s.err=''}retryFailed(s)})
     .catch(e=>{
       if(e.wait&&(tries||0)<8){if(!s.tgt)s.err='Đang chờ Google cho dịch tiếp…';draw(s);setTimeout(()=>finish(s,(tries||0)+1),e.wait);return}
@@ -363,23 +364,29 @@ function finish(s,tries){
 /* once Google answers again, translate any sentence that was left untranslated */
 let retrying=false;
 function retryFailed(ok){if(retrying)return;const bad=segs.filter(x=>x!==ok&&!x.draft&&!x.tgt&&x.err&&!x.err.startsWith('Đang chờ'));if(!bad.length)return;retrying=true;
-  (async()=>{for(const x of bad){x.err='Đang dịch bù…';draw(x);try{const t=await tr(x.src,x.lang,ctxOf(x));if(t){x.tgt=t;x.err=''}else x.err='Chưa dịch được'}catch(e){x.err=e.wait?'Đang chờ Google cho dịch tiếp…':e.message;draw(x);break}draw(x)}saveHist();retrying=false})()}
+  (async()=>{for(const x of bad){x.err='Đang dịch bù…';draw(x);try{const t=await trFinal(x.src,x.lang,ctxOf(x));if(t){x.tgt=t;x.err=''}else x.err='Chưa dịch được'}catch(e){x.err=e.wait?'Đang chờ Google cho dịch tiếp…':e.message;draw(x);break}draw(x)}saveHist();retrying=false})()}
 /* rate limit handling: slow down drafts after a 429, speed back up gradually */
 let draftGap=1100,coolUntil=0;
 setInterval(()=>{if(Date.now()>coolUntil+60000&&draftGap>1100)draftGap=Math.max(1100,draftGap-500)},15000);
 const ctxOf=s=>{const i=segs.indexOf(s);return segs.slice(Math.max(0,i-3),i).map(x=>x.src)};
 
-let noThink=true;
-async function tr(src,lang,ctx,onChunk){
+const thinkOff={};
+async function trFinal(src,lang,ctx,onChunk){
+  if(fModel&&fModel!==mtModel){let got=false;try{return await tr(src,lang,ctx,onChunk&&(c=>{got=true;onChunk(c)}),fModel)}catch(e){if(got)throw e}}
+  return tr(src,lang,ctx,onChunk,mtModel);
+}
+async function tr(src,lang,ctx,onChunk,model){
+  model=model||mtModel;const lite=model===mtModel,noThink=!thinkOff[model];
   const from=lang==='en'?'English':'Vietnamese',to=lang==='en'?'Vietnamese':'English';
   const terms=gl.filter(g=>has(src,lang==='en'?g.en:g.vi)).map(g=>lang==='en'?g.en+' => '+g.vi:g.vi+' => '+g.en);
   let p='';if(terms.length)p+='Glossary (must use):\n'+terms.join('\n')+'\n\n';if(ctx.length)p+='Previous context (do not translate):\n'+ctx.join('\n')+'\n\n';p+='Translate:\n'+src;
   const sys=`You are a professional simultaneous interpreter at a medical conference. Translate from ${from} to ${to}. The text may be an unfinished sentence that is still being spoken: translate exactly what is there, do not complete or guess the rest. Output ONLY the translation, no notes. Be faithful, natural and concise. Use the glossary exactly. Keep drug names, numbers, units and abbreviations accurate.${to==='Vietnamese'?' Use standard Vietnamese medical terminology.':''}`;
   const body={systemInstruction:{parts:[{text:sys}]},contents:[{role:'user',parts:[{text:p}]}],generationConfig:Object.assign({temperature:0.2,maxOutputTokens:1024},noThink?{thinkingConfig:{thinkingBudget:0}}:{})};
   let r;
-  try{r=await fetch(API+'models/'+encodeURIComponent(mtModel)+':streamGenerateContent?alt=sse',{method:'POST',headers:GH(),body:JSON.stringify(body)})}
+  try{r=await fetch(API+'models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse',{method:'POST',headers:GH(),body:JSON.stringify(body)})}
   catch(e){throw new Error('Mất mạng, chưa dịch được')}
-  if(!r.ok){if(r.status===400&&noThink){noThink=false;return tr(src,lang,ctx,onChunk)}if(r.status===429){let w=8000;try{const j=await r.json();const d=JSON.stringify(j).match(/"retryDelay":"(\d+(?:\.\d+)?)s"/);if(d)w=Math.ceil(+d[1]*1000)+500}catch(e){}
+  if(!r.ok){if(r.status===400&&noThink){thinkOff[model]=true;return tr(src,lang,ctx,onChunk,model)}if(r.status===429){let w=8000;try{const j=await r.json();const d=JSON.stringify(j).match(/"retryDelay":"(\d+(?:\.\d+)?)s"/);if(d)w=Math.ceil(+d[1]*1000)+500}catch(e){}
+    if(!lite){const er=new Error('busy');er.busy=1;throw er}
     coolUntil=Date.now()+w;draftGap=Math.min(6000,draftGap+1500);status('Google giới hạn tốc độ – tạm chậm lại '+Math.round(w/1000)+' giây','wait',w);
     const er=new Error('429');er.wait=w;throw er}
   throw new Error('Lỗi dịch '+r.status)}
@@ -417,7 +424,7 @@ $('#add').onclick=()=>{$('#q').value='';rows.push({en:'',vi:''});drawRows();cons
 $('#bulkAdd').onclick=()=>{const t=$('#bulk').value;t.split(/\r?\n/).map(l=>l.split(/\s*(?:=>|->|=|\t)\s*/)).filter(p=>p.length>=2&&p[0].trim()&&p[1].trim()).forEach(p=>{const en=p[0].trim(),vi=p[1].trim(),ex=rows.find(r=>r.en.toLowerCase()===en.toLowerCase());if(ex)ex.vi=vi;else rows.push({en,vi})});$('#bulk').value='';drawRows()};
 $('#cfg').onclick=()=>{rows=gl.map(g=>({en:g.en,vi:g.vi}));$('#q').value='';drawRows();$('#fs').value=fs;$('#key').value=key;$('#dlg').showModal();document.activeElement&&document.activeElement.blur()};
 $('#fs').oninput=e=>document.documentElement.style.setProperty('--fs',e.target.value+'px');
-$('#ok').onclick=()=>{glText=rows.filter(r=>r.en.trim()&&r.vi.trim()).map(r=>r.en.trim()+' = '+r.vi.trim()).join('\n');fs=+$('#fs').value;const k=$('#key').value.trim();if(k&&k!==key){key=k;asrModel=mtModel='';save('asr','');save('mt','')}save('gl',glText);save('fs2',fs);save('key',key);parseGl();$('#dlg').close();if(running)rotate()};
+$('#ok').onclick=()=>{glText=rows.filter(r=>r.en.trim()&&r.vi.trim()).map(r=>r.en.trim()+' = '+r.vi.trim()).join('\n');fs=+$('#fs').value;const k=$('#key').value.trim();if(k&&k!==key){key=k;asrModel=mtModel=fModel='';save('asr','');save('mt','')}save('gl',glText);save('fs2',fs);save('key',key);parseGl();$('#dlg').close();if(running)rotate()};
 function clearPage(){segs=[];cur=null;save('hist',[]);EN.innerHTML='<div class="empty hint">Trang dịch đã được xoá.</div>';VI.innerHTML=''}
 $('#clr').onclick=()=>{clearPage();$('#dlg').close()};
 $('#x').onclick=()=>$('#dlg').close();
