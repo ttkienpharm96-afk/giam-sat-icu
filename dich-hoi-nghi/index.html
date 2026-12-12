@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Dịch hội nghị</title>
+<style>
+:root{--bg:#111416;--ink:#f1f3f5;--mut:#8d979f;--line:#2b3136;--red:#e8251a;--ok:#35c27a;--fs:24px;color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;overflow:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;background:#22282d;padding:10px 14px;min-height:44px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+#st{flex:1;font-size:14px;color:var(--mut);display:flex;align-items:center;gap:8px}
+#dot{width:10px;height:10px;border-radius:50%;background:#555;flex:none}
+#dot.live{background:var(--ok);box-shadow:0 0 0 4px #35c27a33}#dot.wait{background:#f0b429}
+#dir{font-weight:600}
+#feed{flex:1;overflow-y:auto;padding:4px 16px}
+.s{padding:12px 0;border-bottom:1px solid var(--line)}
+.s .o{color:var(--mut);font-size:14px}
+.s .t{font-size:var(--fs);line-height:1.35;font-weight:500}
+.s .t.e{color:#ff8a80;font-size:15px}
+#hint{color:var(--mut);text-align:center;margin:18vh 20px 0;font-size:17px}
+#live{padding:8px 16px;color:#c9d1d7;font-size:15px;min-height:2.2em;border-top:1px solid var(--line)}
+#go{margin:6px 14px 12px;min-height:60px;font-size:19px;font-weight:700;background:var(--red);color:#fff;border-radius:16px}
+#go.on{background:#2a3035}
+dialog{background:#1a1e21;color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:18px;width:min(94vw,520px)}
+dialog::backdrop{background:#000b}
+dialog h3{margin:0 0 4px}
+dialog label{display:block;font-size:14px;color:var(--mut);margin:14px 0 6px}
+textarea,input[type=password]{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:16px}
+.row{display:flex;gap:8px;margin-top:16px}.row button{flex:1}
+.pri{background:var(--red);color:#fff;font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <div id="st"><span id="dot"></span><span id="stT">Sẵn sàng</span></div>
+  <button id="dir" title="Đổi chiều dịch">Anh → Việt</button>
+  <button id="cfg" aria-label="Cài đặt">⚙︎</button>
+</header>
+<div id="feed"><p id="hint">Bấm <b>Bắt đầu</b> và cho phép dùng micro.<br>Bản dịch sẽ hiện ở đây.</p></div>
+<div id="live"></div>
+<button id="go">Bắt đầu</button>
+
+<dialog id="dlg">
+  <h3>Thuật ngữ chuyên ngành</h3>
+  <label for="gl">Mỗi dòng một cặp: <b>tiếng Anh = tiếng Việt</b>. Có thể dán 2 cột từ Excel.</label>
+  <textarea id="gl" rows="10" placeholder="craniotomy = mở sọ"></textarea>
+  <label for="fs">Cỡ chữ</label>
+  <input id="fs" type="range" min="16" max="44" step="1" style="width:100%">
+  <label for="key">API key Google</label>
+  <input id="key" type="password" autocomplete="off">
+  <div class="row"><button id="clr">Xoá lịch sử</button><button id="ok" class="pri">Lưu</button></div>
+</dialog>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const load=(k,d)=>{try{const v=localStorage.getItem('dhn_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem('dhn_'+k,JSON.stringify(v))}catch(e){}};
+
+const KEY0='';
+const GL0=`craniotomy = mở sọ
+external ventricular drain = dẫn lưu não thất ra ngoài
+intracranial pressure = áp lực nội sọ
+subarachnoid hemorrhage = xuất huyết dưới nhện
+aneurysm clipping = kẹp túi phình
+endovascular coiling = nút túi phình bằng coil
+cerebral vasospasm = co thắt mạch não
+decompressive craniectomy = mở sọ giảm áp
+Glasgow Coma Scale = thang điểm hôn mê Glasgow
+therapeutic drug monitoring = theo dõi nồng độ thuốc trong máu
+area under the curve = diện tích dưới đường cong
+continuous infusion = truyền liên tục
+ventriculitis = viêm não thất`;
+{const m=location.hash.match(/^#k=(.+)$/);if(m){try{localStorage.setItem('dhn_key',JSON.stringify(decodeURIComponent(m[1])));localStorage.removeItem('dhn_asr');localStorage.removeItem('dhn_mt')}catch(e){}history.replaceState(null,'',location.pathname+location.search)}}
+let key=load('key',KEY0)||KEY0, glText=load('gl',GL0), dir=load('dir','en-vi'), fs=load('fs',24);
+let segs=load('hist',[]), asrModel=load('asr',''), mtModel=load('mt','');
+document.documentElement.style.setProperty('--fs',fs+'px');
+
+/* glossary */
+let gl=[];
+function parseGl(){gl=glText.split(/\r?\n/).map(l=>l.split(/\s*(?:=|\t|=>|->)\s*/)).filter(p=>p.length>=2&&p[0].trim()&&p[1].trim()).map(p=>({en:p[0].trim(),vi:p[1].trim()}))}
+parseGl();
+const reEsc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const has=(t,w)=>new RegExp('(?<![\\p{L}\\p{N}])'+reEsc(w)+'(?![\\p{L}\\p{N}])','iu').test(t);
+
+/* UI */
+const feed=$('#feed');
+const atEnd=()=>feed.scrollHeight-feed.scrollTop-feed.clientHeight<120;
+function html(s){return`<div class="o">${esc(s.src)}</div><div class="t${s.err?' e':''}">${s.err?esc(s.err):esc(s.tgt)||'…'}</div>`}
+function draw(s){const end=atEnd();let el=document.getElementById('s'+s.id);if(!el){el=document.createElement('div');el.className='s';el.id='s'+s.id;feed.appendChild(el);$('#hint')?.remove()}el.innerHTML=html(s);if(end)feed.scrollTop=feed.scrollHeight}
+function drawAll(){if(segs.length){feed.innerHTML=segs.map(s=>`<div class="s" id="s${s.id}">${html(s)}</div>`).join('');feed.scrollTop=feed.scrollHeight}}
+let hT=0;const saveHist=()=>{clearTimeout(hT);hT=setTimeout(()=>save('hist',segs.slice(-300).map(({id,src,tgt,lang})=>({id,src,tgt,lang}))),800)};
+function setDir(){$('#dir').textContent=dir==='en-vi'?'Anh → Việt':'Việt → Anh'}
+function status(t,c){$('#stT').textContent=t;$('#dot').className=c||''}
+let toastT=0;function info(t){status(t,running?(producer&&producer.ready?'live':'wait'):'');clearTimeout(toastT);toastT=setTimeout(refresh,5000)}
+function refresh(){if(!running)status('Sẵn sàng');else if(producer&&producer.ready)status('Đang nghe','live');else status('Đang kết nối…','wait');$('#go').textContent=running?'Dừng':'Bắt đầu';$('#go').classList.toggle('on',running)}
+
+/* Google API */
+const API='https://generativelanguage.googleapis.com/v1beta/';
+const GH=()=>({'Content-Type':'application/json','x-goog-api-key':key.trim()});
+async function pickModels(){
+  if(asrModel&&mtModel)return;
+  const r=await fetch(API+'models?pageSize=1000',{headers:{'x-goog-api-key':key.trim()}});
+  if(!r.ok)throw new Error('Key không hợp lệ hoặc chưa bật API ('+r.status+')');
+  const ms=((await r.json()).models||[]).map(m=>({n:m.name.replace(/^models\//,''),g:m.supportedGenerationMethods||[]}));
+  const desc=(a,b)=>b.localeCompare(a,undefined,{numeric:true});
+  const asr=ms.filter(m=>m.g.includes('bidiGenerateContent')&&/transcribe/.test(m.n)).map(m=>m.n).sort(desc);
+  const mt=ms.filter(m=>m.g.includes('generateContent')&&/gemini/.test(m.n)&&/flash/.test(m.n)&&!/(tts|image|live|audio|transcribe|native|robotics)/.test(m.n)).map(m=>m.n).sort(desc);
+  asrModel=asr.find(n=>/transcribe-live-1/.test(n))||asr.find(n=>/transcribe-live/.test(n))||asr[0]||'gemini-3.5-transcribe-live';
+  mtModel=mt.find(n=>/flash-lite/.test(n)&&!/preview/.test(n))||mt.find(n=>/flash-lite/.test(n))||mt[0]||'gemini-flash-lite-latest';
+  save('asr',asrModel);save('mt',mtModel);
+}
+async function liveToken(){
+  const now=Date.now();
+  const r=await fetch(API+'auth_tokens',{method:'POST',headers:GH(),body:JSON.stringify({uses:1,expireTime:new Date(now+30*60000).toISOString(),newSessionExpireTime:new Date(now+2*60000).toISOString()})});
+  if(!r.ok)throw new Error(r.status);const j=await r.json();if(!j.name)throw new Error('no token');return j.name;
+}
+
+/* microphone → 16 kHz PCM, 100 ms chunks */
+let ac,stream,tap,carry=new Float32Array(0),pend=new Int16Array(1600),pn=0,ring=[];
+const WK="class T extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('tap',T)";
+async function micOn(){
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  ac=new (window.AudioContext||window.webkitAudioContext)();await ac.resume();
+  const src=ac.createMediaStreamSource(stream),mute=ac.createGain();mute.gain.value=0;mute.connect(ac.destination);
+  try{await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([WK],{type:'text/javascript'})));tap=new AudioWorkletNode(ac,'tap');tap.port.onmessage=e=>pcm(e.data)}
+  catch(e){tap=ac.createScriptProcessor(4096,1,1);tap.onaudioprocess=e=>pcm(e.inputBuffer.getChannelData(0))}
+  src.connect(tap);tap.connect(mute);
+}
+function micOff(){try{stream.getTracks().forEach(t=>t.stop())}catch(e){}try{ac.close()}catch(e){}carry=new Float32Array(0);pn=0}
+function pcm(f){
+  const r=ac.sampleRate/16000,b=new Float32Array(carry.length+f.length);b.set(carry);b.set(f,carry.length);
+  const n=Math.floor(b.length/r);
+  for(let k=0;k<n;k++){const a=Math.floor(k*r),z=Math.max(a+1,Math.floor((k+1)*r));let s=0;for(let j=a;j<z;j++)s+=b[j];const v=Math.max(-1,Math.min(1,s/(z-a)));pend[pn++]=v<0?v*0x8000:v*0x7fff;
+    if(pn===1600){const u=new Uint8Array(pend.buffer);let x='';for(let i=0;i<u.length;i+=0x8000)x+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));const d=btoa(x);ring.push(d);if(ring.length>40)ring.shift();for(const q of sessions)q.send(d);pend=new Int16Array(1600);pn=0}}
+  carry=b.slice(Math.floor(n*r));
+}
+
+/* listening sessions: rotate before the 10-minute limit, reconnect on drops */
+const sessions=new Set();
+let running=false,producer=null,rot=null,fails=0,auth='',dedupeUntil=0,recent=[],tick=0,wake=null;
+function setup(){
+  const iat={languageCodes:[dir==='en-vi'?'en-US':'vi-VN']};
+  const v=gl.map(g=>dir==='en-vi'?g.en:g.vi).filter(Boolean).slice(0,300);
+  if(v.length&&fails<3)iat.customVocabulary=v;
+  return{setup:{model:'models/'+asrModel,generationConfig:{responseModalities:['TEXT']},inputAudioTranscription:iat}};
+}
+class Sess{
+  constructor(pre){this.q=pre?pre.slice():[];this.ready=false;this.bye=false;this.t0=Date.now();sessions.add(this);this.open()}
+  async open(){
+    let url;
+    if(auth!=='key'){try{url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token='+encodeURIComponent(await liveToken());auth='token'}catch(e){if(auth==='token')return this.closed({});auth='key'}}
+    if(auth==='key')url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key='+encodeURIComponent(key.trim());
+    if(this.bye||!running){sessions.delete(this);return}
+    const w=this.ws=new WebSocket(url);
+    w.onopen=()=>w.send(JSON.stringify(setup()));
+    w.onmessage=async e=>{let m;try{m=JSON.parse(typeof e.data==='string'?e.data:await e.data.text())}catch(x){return}this.msg(m)};
+    w.onclose=e=>this.closed(e);
+  }
+  send(d){if(this.ready&&this.ws&&this.ws.readyState===1){try{this.ws.send(JSON.stringify({realtimeInput:{audio:{data:d,mimeType:'audio/pcm;rate=16000'}}}))}catch(e){}}else{this.q.push(d);if(this.q.length>600)this.q.shift()}}
+  msg(m){
+    if(m.setupComplete){this.ready=true;this.t0=Date.now();fails=0;const q=this.q;this.q=[];q.forEach(d=>this.send(d));refresh();return}
+    if(m.goAway&&this===producer)rotate();
+    const sc=m.serverContent;if(!sc)return;
+    if(sc.interimInputTranscription&&this===producer)$('#live').textContent=sc.interimInputTranscription.text||'';
+    if(sc.inputTranscription&&sc.inputTranscription.text)final(this,sc.inputTranscription.text);
+  }
+  close(){this.bye=true;if(!this.ws){sessions.delete(this);return}try{this.ws.send(JSON.stringify({realtimeInput:{audioStreamEnd:true}}))}catch(e){}setTimeout(()=>{try{this.ws.close()}catch(e){}},2500)}
+  closed(e){
+    sessions.delete(this);if(this.bye||!running)return;
+    if(!this.ready&&++fails>=5){stop('Không kết nối được Google ('+(e.code||'')+' '+(e.reason||'')+'). Kiểm tra API key trong ⚙︎.');return}
+    if(rot&&this===rot.next){rot=null;return}
+    if(rot&&this===rot.old){producer=rot.next;rot=null;dedupeUntil=Date.now()+15000;return}
+    if(this===producer){producer=null;refresh();setTimeout(()=>{if(running&&!producer){producer=new Sess(ring);dedupeUntil=Date.now()+15000}},Math.min(3000,300*2**fails))}
+  }
+}
+function rotate(){if(running&&!rot&&producer)rot={old:producer,next:new Sess(null),t:Date.now()}}
+function swap(){const r=rot;if(!r)return;rot=null;producer=r.next;dedupeUntil=Date.now()+15000;r.old.close()}
+function loop(){
+  if(!running)return;
+  if(producer&&producer.ready&&!rot&&Date.now()-producer.t0>510000)rotate();
+  if(rot&&rot.next.ready&&Date.now()-rot.t>20000)swap();
+  if(rot&&!rot.next.ready&&Date.now()-rot.t>30000){rot.next.close();rot=null}
+}
+const words=s=>s.toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(Boolean);
+function dedupe(t){
+  if(Date.now()>dedupeUntil)return t;
+  const a=recent.slice(-80),b=words(t);if(!b.length)return'';
+  if(b.length<=a.length&&(' '+a.join(' ')+' ').includes(' '+b.join(' ')+' '))return'';
+  for(let n=Math.min(a.length,b.length);n>=3;n--)if(a.slice(-n).join(' ')===b.slice(0,n).join(' ')){const o=t.trim().split(/\s+/);let c=0,i=0;for(;i<o.length&&c<n;i++)c+=words(o[i]).length;return o.slice(i).join(' ')}
+  return t;
+}
+function final(s,text){
+  if(rot){if(s===rot.next)return;if(s===rot.old){add(text);if(rot.next.ready)swap();return}}
+  if(s===producer)add(text);
+}
+function add(text){
+  $('#live').textContent='';
+  const t=dedupe(text).trim();if(!t)return;
+  recent.push(...words(t));if(recent.length>200)recent=recent.slice(-120);
+  const s={id:Math.random().toString(36).slice(2,9),src:t,tgt:'',lang:dir==='en-vi'?'en':'vi'};
+  segs.push(s);draw(s);translate(s);
+}
+
+/* translation (Google Gemini, streamed) */
+let noThink=true;
+async function translate(s){
+  const from=s.lang==='en'?'English':'Vietnamese',to=s.lang==='en'?'Vietnamese':'English';
+  const terms=gl.filter(g=>has(s.src,s.lang==='en'?g.en:g.vi)).map(g=>s.lang==='en'?g.en+' => '+g.vi:g.vi+' => '+g.en);
+  const i=segs.indexOf(s),ctx=segs.slice(Math.max(0,i-3),i).map(x=>x.src);
+  let p='';if(terms.length)p+='Glossary (must use):\n'+terms.join('\n')+'\n\n';if(ctx.length)p+='Previous context (do not translate):\n'+ctx.join('\n')+'\n\n';p+='Translate:\n'+s.src;
+  const sys=`You are a professional simultaneous interpreter at a medical conference. Translate from ${from} to ${to}. Output ONLY the translation, no notes. Be faithful, natural and concise. Use the glossary exactly. Keep drug names, numbers, units and abbreviations accurate.${to==='Vietnamese'?' Use standard Vietnamese medical terminology.':''}`;
+  try{
+    const body={systemInstruction:{parts:[{text:sys}]},contents:[{role:'user',parts:[{text:p}]}],generationConfig:Object.assign({temperature:0.2,maxOutputTokens:1024},noThink?{thinkingConfig:{thinkingBudget:0}}:{})};
+    const r=await fetch(API+'models/'+encodeURIComponent(mtModel)+':streamGenerateContent?alt=sse',{method:'POST',headers:GH(),body:JSON.stringify(body)});
+    if(!r.ok){if(r.status===400&&noThink){noThink=false;return translate(s)}throw new Error(r.status===429?'Hết lượt miễn phí của Google (429)':'Lỗi '+r.status)}
+    const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+    for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let k;
+      while((k=buf.indexOf('\n'))>=0){const l=buf.slice(0,k).trim();buf=buf.slice(k+1);if(!l.startsWith('data:'))continue;try{const j=JSON.parse(l.slice(5));for(const x of(j.candidates?.[0]?.content?.parts||[]))if(x.text&&!x.thought){s.tgt+=x.text;draw(s)}}catch(e){}}}
+    s.tgt=s.tgt.trim();if(!s.tgt)throw new Error('Không có bản dịch');
+  }catch(e){s.err=e.message==='Failed to fetch'?'Mất mạng, chưa dịch được':e.message}
+  draw(s);saveHist();
+}
+
+/* start / stop */
+async function start(){
+  if(!key.trim()){$('#cfg').click();status('Dán API key Google vào ô cuối rồi bấm Lưu');return}
+  status('Đang mở micro…','wait');
+  try{await micOn()}catch(e){status('Chưa được phép dùng micro');alert('Cần cho phép dùng micro để nghe. Lỗi: '+e.message);return}
+  try{await pickModels()}catch(e){micOff();status(e.message);return}
+  running=true;fails=0;auth='';ring=[];producer=new Sess(null);refresh();
+  try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
+}
+function stop(msg){running=false;for(const s of[...sessions])s.close();producer=null;rot=null;micOff();try{wake&&wake.release()}catch(e){}$('#live').textContent='';refresh();if(msg)status(msg)}
+$('#go').onclick=()=>running?stop():start();
+$('#dir').onclick=()=>{dir=dir==='en-vi'?'vi-en':'en-vi';save('dir',dir);setDir();if(running)rotate()};
+$('#cfg').onclick=()=>{$('#gl').value=glText;$('#fs').value=fs;$('#key').value=key;$('#dlg').showModal()};
+$('#fs').oninput=e=>document.documentElement.style.setProperty('--fs',e.target.value+'px');
+$('#ok').onclick=()=>{glText=$('#gl').value;fs=+$('#fs').value;const k=$('#key').value.trim();if(k&&k!==key){key=k;asrModel=mtModel='';save('asr','');save('mt','')}save('gl',glText);save('fs',fs);save('key',key);parseGl();$('#dlg').close();if(running)rotate()};
+$('#clr').onclick=()=>{segs=[];save('hist',[]);feed.innerHTML='';$('#dlg').close()};
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&running){try{wake=await navigator.wakeLock?.request('screen')}catch(e){}if(ac&&ac.state!=='running')ac.resume()}});
+setDir();drawAll();refresh();setInterval(loop,1000);
+}
+</script>
+</body>
+</html>
