@@ -155,7 +155,7 @@ function pcm(f){
   const r=ac.sampleRate/16000,b=new Float32Array(carry.length+f.length);b.set(carry);b.set(f,carry.length);
   const n=Math.floor(b.length/r);
   for(let k=0;k<n;k++){const a=Math.floor(k*r),z=Math.max(a+1,Math.floor((k+1)*r));let s=0;for(let j=a;j<z;j++)s+=b[j];const v=Math.max(-1,Math.min(1,s/(z-a)));pend[pn++]=v<0?v*0x8000:v*0x7fff;
-    if(pn===1600){const u=new Uint8Array(pend.buffer);let x='';for(let i=0;i<u.length;i+=0x8000)x+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));const d=btoa(x);ring.push(d);if(ring.length>50)ring.shift();lastChunk=Date.now();for(const q of sessions)q.send(d);pend=new Int16Array(1600);pn=0}}
+    if(pn===1600){const u=new Uint8Array(pend.buffer);let x='';for(let i=0;i<u.length;i+=0x8000)x+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));const d=btoa(x);ring.push({t:Date.now(),d});if(ring.length>400)ring.shift();lastChunk=Date.now();for(const q of sessions)q.send(d);pend=new Int16Array(1600);pn=0}}
   carry=b.slice(Math.floor(n*r));
 }
 
@@ -198,9 +198,10 @@ class Sess{
   }
 }
 function replace(delay){
+  const from=(lastText||Date.now())-2000;
   const old=producer;producer=null;closeDraft();refresh();
   if(old)old.close();
-  setTimeout(()=>{if(running&&!producer){producer=new Sess(ring);dedupeUntil=Date.now()+15000;lastText=Date.now();refresh()}},delay||0);
+  setTimeout(()=>{if(running&&!producer){producer=new Sess(ring.filter(x=>x.t>=from).map(x=>x.d));dedupeUntil=Date.now()+20000;lastText=Date.now();refresh()}},delay||0);
 }
 function rotate(){if(running&&!rot&&producer)rot={old:producer,next:new Sess(null),t:Date.now()}}
 function swap(){const r=rot;if(!r)return;rot=null;closeDraft();producer=r.next;lastText=Date.now();dedupeUntil=Date.now()+15000;r.old.close()}
@@ -213,7 +214,7 @@ setInterval(()=>{
   if(producer&&producer.ready&&!rot&&now-producer.t0>510000)rotate();
   if(rot&&rot.next.ready&&now-rot.t>20000)swap();
   if(rot&&!rot.next.ready&&now-rot.t>30000){rot.next.close();rot=null}
-  if(producer&&producer.ready&&!rot&&lastSpeech>lastText+12000){status('Máy chủ ngừng nghe, đang nối lại…','wait',3000);replace(0)}
+  if(producer&&producer.ready&&!rot&&lastSpeech>lastText+6000){status('Máy chủ ngừng nghe, đang nối lại…','wait',3000);replace(0)}
   refresh();
 },500);
 
