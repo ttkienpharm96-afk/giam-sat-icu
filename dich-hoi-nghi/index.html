@@ -129,7 +129,7 @@ async function liveToken(){
 }
 
 /* microphone → 16 kHz PCM in 100 ms chunks, with self-repair */
-let ac=null,stream=null,tap=null,carry=new Float32Array(0),pend=new Int16Array(1600),pn=0,ring=[],level=0,lastChunk=0,lastSpeech=0,micFixing=false;
+let cs=false,ac=null,stream=null,tap=null,carry=new Float32Array(0),pend=new Int16Array(1600),pn=0,ring=[],level=0,lastChunk=0,lastSpeech=0,micFixing=false;
 const WK="class T extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('tap',T)";
 async function micOn(){
   stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:true,autoGainControl:true,channelCount:1}});
@@ -151,11 +151,11 @@ async function fixMic(why){
   micFixing=false;
 }
 function pcm(f){
-  let e=0;for(let i=0;i<f.length;i++)e+=f[i]*f[i];const rms=Math.sqrt(e/f.length);level=Math.max(level,rms);if(rms>0.015)lastSpeech=Date.now();
+  let e=0;for(let i=0;i<f.length;i++)e+=f[i]*f[i];const rms=Math.sqrt(e/f.length);level=Math.max(level,rms);if(rms>0.015){lastSpeech=Date.now();cs=true}
   const r=ac.sampleRate/16000,b=new Float32Array(carry.length+f.length);b.set(carry);b.set(f,carry.length);
   const n=Math.floor(b.length/r);
   for(let k=0;k<n;k++){const a=Math.floor(k*r),z=Math.max(a+1,Math.floor((k+1)*r));let s=0;for(let j=a;j<z;j++)s+=b[j];const v=Math.max(-1,Math.min(1,s/(z-a)));pend[pn++]=v<0?v*0x8000:v*0x7fff;
-    if(pn===1600){const u=new Uint8Array(pend.buffer);let x='';for(let i=0;i<u.length;i+=0x8000)x+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));const d=btoa(x);ring.push({t:Date.now(),d});if(ring.length>400)ring.shift();lastChunk=Date.now();for(const q of sessions)q.send(d);pend=new Int16Array(1600);pn=0}}
+    if(pn===1600){const u=new Uint8Array(pend.buffer);let x='';for(let i=0;i<u.length;i+=0x8000)x+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));const d=btoa(x);ring.push({t:Date.now(),d,v:cs});cs=false;if(ring.length>1200)ring.shift();lastChunk=Date.now();for(const q of sessions)q.send(d);pend=new Int16Array(1600);pn=0}}
   carry=b.slice(Math.floor(n*r));
 }
 
@@ -172,7 +172,7 @@ class Sess{
   constructor(pre){this.q=pre?pre.slice():[];this.ready=false;this.bye=false;this.t0=Date.now();sessions.add(this);this.open()}
   async open(){
     let url='';
-    if(auth!=='key'){try{url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token='+encodeURIComponent(await liveToken());auth='token'}catch(e){if(auth==='token')return this.closed({code:'token'});auth='key'}}
+    if(auth!=='key'){try{url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token='+encodeURIComponent(await liveToken());auth='token'}catch(e){if(navigator.onLine===false||e instanceof TypeError)return this.closed({code:'net'});if(auth==='token')return this.closed({code:'token'});auth='key'}}
     if(auth==='key')url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key='+encodeURIComponent(key.trim());
     if(this.bye||!running){sessions.delete(this);return}
     const w=this.ws=new WebSocket(url);
@@ -182,7 +182,7 @@ class Sess{
   }
   send(d){if(this.ready&&this.ws&&this.ws.readyState===1){try{this.ws.send(JSON.stringify({realtimeInput:{audio:{data:d,mimeType:'audio/pcm;rate=16000'}}}))}catch(e){}}else{this.q.push(d);if(this.q.length>600)this.q.shift()}}
   msg(m){
-    if(m.setupComplete){this.ready=true;this.t0=Date.now();fails=0;if(this===producer)lastText=Date.now();const q=this.q;this.q=[];q.forEach(d=>this.send(d));refresh();return}
+    if(m.setupComplete){this.ready=true;this.t0=Date.now();fails=0;const q=this.q;this.q=[];q.forEach(d=>this.send(d));refresh();return}
     if(m.goAway&&this===producer)rotate();
     const sc=m.serverContent;if(!sc)return;
     if(sc.interimInputTranscription&&this===producer){lastText=Date.now();interim(sc.interimInputTranscription.text||'')}
@@ -191,17 +191,18 @@ class Sess{
   close(){this.bye=true;if(!this.ws){sessions.delete(this);return}try{this.ws.send(JSON.stringify({realtimeInput:{audioStreamEnd:true}}))}catch(e){}setTimeout(()=>{try{this.ws.close()}catch(e){}},2500)}
   closed(e){
     sessions.delete(this);if(this.bye||!running)return;
-    if(!this.ready&&++fails>=5){stop('Không kết nối được Google ('+(e.code||'')+' '+(e.reason||'')+'). Kiểm tra API key trong ⚙︎.');return}
+    const off=navigator.onLine===false||e.code==='net';if(off)status('Mất mạng – đang chờ mạng để nối lại (đã lưu âm thanh 2 phút)…','err',4000);
+    if(!this.ready&&!off&&++fails>=8){stop('Không kết nối được Google ('+(e.code||'')+' '+(e.reason||'')+'). Kiểm tra API key trong ⚙︎.');return}
     if(rot&&this===rot.next){rot=null;return}
     if(rot&&this===rot.old){producer=rot.next;rot=null;dedupeUntil=Date.now()+15000;return}
-    if(this===producer)replace(Math.min(3000,300*2**fails));
+    if(this===producer)replace(off?2000:Math.min(3000,300*2**fails));
   }
 }
 function replace(delay){
   const from=(lastText||Date.now())-2000;
   const old=producer;producer=null;closeDraft();refresh();
   if(old)old.close();
-  setTimeout(()=>{if(running&&!producer){producer=new Sess(ring.filter(x=>x.t>=from).map(x=>x.d));dedupeUntil=Date.now()+20000;lastText=Date.now();refresh()}},delay||0);
+  setTimeout(()=>{if(running&&!producer){let re=ring.filter(x=>x.t>=from);const fv=re.findIndex(x=>x.v);re=fv<0?[]:re.slice(Math.max(0,fv-10));producer=new Sess(re.map(x=>x.d));dedupeUntil=Date.now()+re.length*100+20000;if(re.length>100)status('Đang dịch bù '+Math.round(re.length/10)+' giây bị lỡ…','wait',re.length*60);refresh()}},delay||0);
 }
 function rotate(){if(running&&!rot&&producer)rot={old:producer,next:new Sess(null),t:Date.now()}}
 function swap(){const r=rot;if(!r)return;rot=null;closeDraft();producer=r.next;lastText=Date.now();dedupeUntil=Date.now()+15000;r.old.close()}
@@ -214,7 +215,7 @@ setInterval(()=>{
   if(producer&&producer.ready&&!rot&&now-producer.t0>510000)rotate();
   if(rot&&rot.next.ready&&now-rot.t>20000)swap();
   if(rot&&!rot.next.ready&&now-rot.t>30000){rot.next.close();rot=null}
-  if(producer&&producer.ready&&!rot&&lastSpeech>lastText+6000){status('Máy chủ ngừng nghe, đang nối lại…','wait',3000);replace(0)}
+  if(producer&&producer.ready&&!rot&&lastSpeech>Math.max(lastText,producer.t0)+6000){status('Máy chủ ngừng nghe, đang nối lại…','wait',3000);replace(0)}
   refresh();
 },500);
 
@@ -222,7 +223,7 @@ setInterval(()=>{
 const words=s=>s.toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(Boolean);
 function dedupe(t){
   if(Date.now()>dedupeUntil)return t;
-  const a=recent.slice(-80),b=words(t);if(!b.length)return'';
+  const a=recent.slice(-300),b=words(t);if(!b.length)return'';
   if(b.length<=a.length&&(' '+a.join(' ')+' ').includes(' '+b.join(' ')+' '))return'';
   for(let n=Math.min(a.length,b.length);n>=3;n--)if(a.slice(-n).join(' ')===b.slice(0,n).join(' ')){const o=t.trim().split(/\s+/);let c=0,i=0;for(;i<o.length&&c<n;i++)c+=words(o[i]).length;return o.slice(i).join(' ')}
   return t;
@@ -261,7 +262,7 @@ function take(text){
 function commit(t){const s=mkSeg(t,false);segs.push(s);finish(s)}
 function closeDraft(){if(cur){finish(cur);cur=null}cut=0}
 function finish(s){
-  s.draft=false;s.want=false;s.err='';recent.push(...words(s.src));if(recent.length>200)recent=recent.slice(-120);
+  s.draft=false;s.want=false;s.err='';recent.push(...words(s.src));if(recent.length>600)recent=recent.slice(-400);
   draw(s);const v=++s.ver,had=!!s.tgt;let acc='';
   tr(s.src,s.lang,ctxOf(s),had?null:c=>{acc+=c;s.tgt=acc;draw(s)})
     .then(t=>{if(t&&v>=s.shown){s.shown=v;s.tgt=t}})
