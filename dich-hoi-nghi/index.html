@@ -13,18 +13,20 @@ body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(
 button,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;border-radius:12px;background:#22282d;padding:10px 14px;min-height:44px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px}
 #st{flex:1;font-size:14px;color:var(--mut);display:flex;align-items:center;gap:8px}
 #dot{width:10px;height:10px;border-radius:50%;background:#555;flex:none}
-#dot.live{background:var(--ok);box-shadow:0 0 0 4px #35c27a33}#dot.wait{background:#f0b429}
+#dot.live{background:var(--ok);box-shadow:0 0 0 4px #35c27a33}#dot.wait{background:#f0b429}#dot.err{background:var(--red)}
 #dir{font-weight:600}
-#feed{flex:1;overflow-y:auto;padding:4px 16px}
+#lvl{height:3px;background:var(--line)}#lvl i{display:block;height:100%;width:0;background:var(--ok);transition:width .12s}
+#feed{flex:1;overflow-y:auto;padding:4px 16px 24px}
 .s{padding:12px 0;border-bottom:1px solid var(--line)}
 .s .o{color:var(--mut);font-size:14px}
 .s .t{font-size:var(--fs);line-height:1.35;font-weight:500}
+.s.d .t{color:#c9d1d7}
+.s.d .o::after{content:' ▍';color:var(--ok)}
 .s .t.e{color:#ff8a80;font-size:15px}
 #hint{color:var(--mut);text-align:center;margin:18vh 20px 0;font-size:17px}
-#live{padding:8px 16px;color:#c9d1d7;font-size:15px;min-height:2.2em;border-top:1px solid var(--line)}
 #go{margin:6px 14px 12px;min-height:60px;font-size:19px;font-weight:700;background:var(--red);color:#fff;border-radius:16px}
 #go.on{background:#2a3035}
 dialog{background:#1a1e21;color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:18px;width:min(94vw,520px)}
@@ -42,8 +44,8 @@ textarea,input[type=password]{width:100%;background:var(--bg);border:1px solid v
   <button id="dir" title="Đổi chiều dịch">Anh → Việt</button>
   <button id="cfg" aria-label="Cài đặt">⚙︎</button>
 </header>
-<div id="feed"><p id="hint">Bấm <b>Bắt đầu</b> và cho phép dùng micro.<br>Bản dịch sẽ hiện ở đây.</p></div>
-<div id="live"></div>
+<div id="lvl"><i></i></div>
+<div id="feed"><p id="hint">Bấm <b>Bắt đầu</b> và cho phép dùng micro.<br>Để màn hình luôn mở trong lúc dịch.</p></div>
 <button id="go">Bắt đầu</button>
 
 <dialog id="dlg">
@@ -63,8 +65,8 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const load=(k,d)=>{try{const v=localStorage.getItem('dhn_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}};
 const save=(k,v)=>{try{localStorage.setItem('dhn_'+k,JSON.stringify(v))}catch(e){}};
+{const m=location.hash.match(/^#k=(.+)$/);if(m){save('key',decodeURIComponent(m[1]));save('asr','');save('mt','');history.replaceState(null,'',location.pathname+location.search)}}
 
-const KEY0='';
 const GL0=`craniotomy = mở sọ
 external ventricular drain = dẫn lưu não thất ra ngoài
 intracranial pressure = áp lực nội sọ
@@ -78,29 +80,32 @@ therapeutic drug monitoring = theo dõi nồng độ thuốc trong máu
 area under the curve = diện tích dưới đường cong
 continuous infusion = truyền liên tục
 ventriculitis = viêm não thất`;
-{const m=location.hash.match(/^#k=(.+)$/);if(m){try{localStorage.setItem('dhn_key',JSON.stringify(decodeURIComponent(m[1])));localStorage.removeItem('dhn_asr');localStorage.removeItem('dhn_mt')}catch(e){}history.replaceState(null,'',location.pathname+location.search)}}
-let key=load('key',KEY0)||KEY0, glText=load('gl',GL0), dir=load('dir','en-vi'), fs=load('fs',24);
-let segs=load('hist',[]), asrModel=load('asr',''), mtModel=load('mt','');
+let key=load('key',''),glText=load('gl',GL0),dir=load('dir','en-vi'),fs=load('fs',24);
+let segs=load('hist',[]).filter(s=>s.tgt),asrModel=load('asr',''),mtModel=load('mt','');
 document.documentElement.style.setProperty('--fs',fs+'px');
 
 /* glossary */
 let gl=[];
-function parseGl(){gl=glText.split(/\r?\n/).map(l=>l.split(/\s*(?:=|\t|=>|->)\s*/)).filter(p=>p.length>=2&&p[0].trim()&&p[1].trim()).map(p=>({en:p[0].trim(),vi:p[1].trim()}))}
+function parseGl(){gl=glText.split(/\r?\n/).map(l=>l.split(/\s*(?:=>|->|=|\t)\s*/)).filter(p=>p.length>=2&&p[0].trim()&&p[1].trim()).map(p=>({en:p[0].trim(),vi:p[1].trim()}))}
 parseGl();
 const reEsc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const has=(t,w)=>new RegExp('(?<![\\p{L}\\p{N}])'+reEsc(w)+'(?![\\p{L}\\p{N}])','iu').test(t);
 
-/* UI */
+/* screen */
 const feed=$('#feed');
-const atEnd=()=>feed.scrollHeight-feed.scrollTop-feed.clientHeight<120;
+const atEnd=()=>feed.scrollHeight-feed.scrollTop-feed.clientHeight<140;
 function html(s){return`<div class="o">${esc(s.src)}</div><div class="t${s.err?' e':''}">${s.err?esc(s.err):esc(s.tgt)||'…'}</div>`}
-function draw(s){const end=atEnd();let el=document.getElementById('s'+s.id);if(!el){el=document.createElement('div');el.className='s';el.id='s'+s.id;feed.appendChild(el);$('#hint')?.remove()}el.innerHTML=html(s);if(end)feed.scrollTop=feed.scrollHeight}
+function draw(s){const end=atEnd();let el=document.getElementById('s'+s.id);if(!el){el=document.createElement('div');el.id='s'+s.id;feed.appendChild(el);$('#hint')?.remove()}el.className='s'+(s.draft?' d':'');el.innerHTML=html(s);if(end)feed.scrollTop=feed.scrollHeight}
 function drawAll(){if(segs.length){feed.innerHTML=segs.map(s=>`<div class="s" id="s${s.id}">${html(s)}</div>`).join('');feed.scrollTop=feed.scrollHeight}}
-let hT=0;const saveHist=()=>{clearTimeout(hT);hT=setTimeout(()=>save('hist',segs.slice(-300).map(({id,src,tgt,lang})=>({id,src,tgt,lang}))),800)};
+let hT=0;const saveHist=()=>{clearTimeout(hT);hT=setTimeout(()=>save('hist',segs.filter(s=>!s.draft&&s.tgt).slice(-300).map(({id,src,tgt,lang})=>({id,src,tgt,lang}))),800)};
 function setDir(){$('#dir').textContent=dir==='en-vi'?'Anh → Việt':'Việt → Anh'}
-function status(t,c){$('#stT').textContent=t;$('#dot').className=c||''}
-let toastT=0;function info(t){status(t,running?(producer&&producer.ready?'live':'wait'):'');clearTimeout(toastT);toastT=setTimeout(refresh,5000)}
-function refresh(){if(!running)status('Sẵn sàng');else if(producer&&producer.ready)status('Đang nghe','live');else status('Đang kết nối…','wait');$('#go').textContent=running?'Dừng':'Bắt đầu';$('#go').classList.toggle('on',running)}
+let msgUntil=0;
+function status(t,c,hold){$('#stT').textContent=t;$('#dot').className=c||'';if(hold)msgUntil=Date.now()+hold}
+function refresh(){
+  $('#go').textContent=running?'Dừng':(load('was',0)>Date.now()-15*60000?'Nghe tiếp':'Bắt đầu');$('#go').classList.toggle('on',running);
+  if(Date.now()<msgUntil)return;
+  if(!running)status('Sẵn sàng');else if(producer&&producer.ready)status('Đang nghe','live');else status('Đang kết nối…','wait');
+}
 
 /* Google API */
 const API='https://generativelanguage.googleapis.com/v1beta/';
@@ -123,8 +128,8 @@ async function liveToken(){
   if(!r.ok)throw new Error(r.status);const j=await r.json();if(!j.name)throw new Error('no token');return j.name;
 }
 
-/* microphone → 16 kHz PCM, 100 ms chunks */
-let ac,stream,tap,carry=new Float32Array(0),pend=new Int16Array(1600),pn=0,ring=[];
+/* microphone → 16 kHz PCM in 100 ms chunks, with self-repair */
+let ac=null,stream=null,tap=null,carry=new Float32Array(0),pend=new Int16Array(1600),pn=0,ring=[],level=0,lastChunk=0,lastSpeech=0,micFixing=false;
 const WK="class T extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('tap',T)";
 async function micOn(){
   stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:true,autoGainControl:true,channelCount:1}});
@@ -133,19 +138,30 @@ async function micOn(){
   try{await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([WK],{type:'text/javascript'})));tap=new AudioWorkletNode(ac,'tap');tap.port.onmessage=e=>pcm(e.data)}
   catch(e){tap=ac.createScriptProcessor(4096,1,1);tap.onaudioprocess=e=>pcm(e.inputBuffer.getChannelData(0))}
   src.connect(tap);tap.connect(mute);
+  ac.onstatechange=()=>{if(running&&ac&&ac.state!=='running')ac.resume().catch(()=>{})};
+  for(const t of stream.getAudioTracks())t.onended=()=>{if(running)fixMic('micro bị ngắt')};
+  lastChunk=Date.now();
 }
-function micOff(){try{stream.getTracks().forEach(t=>t.stop())}catch(e){}try{ac.close()}catch(e){}carry=new Float32Array(0);pn=0}
+function micOff(){try{stream&&stream.getTracks().forEach(t=>{t.onended=null;t.stop()})}catch(e){}try{ac&&ac.close()}catch(e){}ac=null;stream=null;carry=new Float32Array(0);pn=0}
+async function fixMic(why){
+  if(micFixing||!running)return;micFixing=true;status('Đang mở lại micro ('+why+')…','wait',4000);
+  micOff();
+  try{await micOn();status('Đã mở lại micro','live',2500)}
+  catch(e){stop('Micro bị ngắt. Bấm “Nghe tiếp”.')}
+  micFixing=false;
+}
 function pcm(f){
+  let e=0;for(let i=0;i<f.length;i++)e+=f[i]*f[i];const rms=Math.sqrt(e/f.length);level=Math.max(level,rms);if(rms>0.015)lastSpeech=Date.now();
   const r=ac.sampleRate/16000,b=new Float32Array(carry.length+f.length);b.set(carry);b.set(f,carry.length);
   const n=Math.floor(b.length/r);
   for(let k=0;k<n;k++){const a=Math.floor(k*r),z=Math.max(a+1,Math.floor((k+1)*r));let s=0;for(let j=a;j<z;j++)s+=b[j];const v=Math.max(-1,Math.min(1,s/(z-a)));pend[pn++]=v<0?v*0x8000:v*0x7fff;
-    if(pn===1600){const u=new Uint8Array(pend.buffer);let x='';for(let i=0;i<u.length;i+=0x8000)x+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));const d=btoa(x);ring.push(d);if(ring.length>40)ring.shift();for(const q of sessions)q.send(d);pend=new Int16Array(1600);pn=0}}
+    if(pn===1600){const u=new Uint8Array(pend.buffer);let x='';for(let i=0;i<u.length;i+=0x8000)x+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));const d=btoa(x);ring.push(d);if(ring.length>50)ring.shift();lastChunk=Date.now();for(const q of sessions)q.send(d);pend=new Int16Array(1600);pn=0}}
   carry=b.slice(Math.floor(n*r));
 }
 
-/* listening sessions: rotate before the 10-minute limit, reconnect on drops */
+/* listening sessions: overlap before the 10-minute limit, replace on drops or stalls */
 const sessions=new Set();
-let running=false,producer=null,rot=null,fails=0,auth='',dedupeUntil=0,recent=[],tick=0,wake=null;
+let running=false,producer=null,rot=null,fails=0,auth='',dedupeUntil=0,recent=[],wake=null,lastText=0;
 function setup(){
   const iat={languageCodes:[dir==='en-vi'?'en-US':'vi-VN']};
   const v=gl.map(g=>dir==='en-vi'?g.en:g.vi).filter(Boolean).slice(0,300);
@@ -155,8 +171,8 @@ function setup(){
 class Sess{
   constructor(pre){this.q=pre?pre.slice():[];this.ready=false;this.bye=false;this.t0=Date.now();sessions.add(this);this.open()}
   async open(){
-    let url;
-    if(auth!=='key'){try{url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token='+encodeURIComponent(await liveToken());auth='token'}catch(e){if(auth==='token')return this.closed({});auth='key'}}
+    let url='';
+    if(auth!=='key'){try{url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token='+encodeURIComponent(await liveToken());auth='token'}catch(e){if(auth==='token')return this.closed({code:'token'});auth='key'}}
     if(auth==='key')url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key='+encodeURIComponent(key.trim());
     if(this.bye||!running){sessions.delete(this);return}
     const w=this.ws=new WebSocket(url);
@@ -166,11 +182,11 @@ class Sess{
   }
   send(d){if(this.ready&&this.ws&&this.ws.readyState===1){try{this.ws.send(JSON.stringify({realtimeInput:{audio:{data:d,mimeType:'audio/pcm;rate=16000'}}}))}catch(e){}}else{this.q.push(d);if(this.q.length>600)this.q.shift()}}
   msg(m){
-    if(m.setupComplete){this.ready=true;this.t0=Date.now();fails=0;const q=this.q;this.q=[];q.forEach(d=>this.send(d));refresh();return}
+    if(m.setupComplete){this.ready=true;this.t0=Date.now();fails=0;if(this===producer)lastText=Date.now();const q=this.q;this.q=[];q.forEach(d=>this.send(d));refresh();return}
     if(m.goAway&&this===producer)rotate();
     const sc=m.serverContent;if(!sc)return;
-    if(sc.interimInputTranscription&&this===producer)$('#live').textContent=sc.interimInputTranscription.text||'';
-    if(sc.inputTranscription&&sc.inputTranscription.text)final(this,sc.inputTranscription.text);
+    if(sc.interimInputTranscription&&this===producer){lastText=Date.now();interim(sc.interimInputTranscription.text||'')}
+    if(sc.inputTranscription&&sc.inputTranscription.text){if(this===producer)lastText=Date.now();final(this,sc.inputTranscription.text)}
   }
   close(){this.bye=true;if(!this.ws){sessions.delete(this);return}try{this.ws.send(JSON.stringify({realtimeInput:{audioStreamEnd:true}}))}catch(e){}setTimeout(()=>{try{this.ws.close()}catch(e){}},2500)}
   closed(e){
@@ -178,17 +194,30 @@ class Sess{
     if(!this.ready&&++fails>=5){stop('Không kết nối được Google ('+(e.code||'')+' '+(e.reason||'')+'). Kiểm tra API key trong ⚙︎.');return}
     if(rot&&this===rot.next){rot=null;return}
     if(rot&&this===rot.old){producer=rot.next;rot=null;dedupeUntil=Date.now()+15000;return}
-    if(this===producer){producer=null;refresh();setTimeout(()=>{if(running&&!producer){producer=new Sess(ring);dedupeUntil=Date.now()+15000}},Math.min(3000,300*2**fails))}
+    if(this===producer)replace(Math.min(3000,300*2**fails));
   }
 }
-function rotate(){if(running&&!rot&&producer)rot={old:producer,next:new Sess(null),t:Date.now()}}
-function swap(){const r=rot;if(!r)return;rot=null;producer=r.next;dedupeUntil=Date.now()+15000;r.old.close()}
-function loop(){
-  if(!running)return;
-  if(producer&&producer.ready&&!rot&&Date.now()-producer.t0>510000)rotate();
-  if(rot&&rot.next.ready&&Date.now()-rot.t>20000)swap();
-  if(rot&&!rot.next.ready&&Date.now()-rot.t>30000){rot.next.close();rot=null}
+function replace(delay){
+  const old=producer;producer=null;closeDraft();refresh();
+  if(old)old.close();
+  setTimeout(()=>{if(running&&!producer){producer=new Sess(ring);dedupeUntil=Date.now()+15000;lastText=Date.now();refresh()}},delay||0);
 }
+function rotate(){if(running&&!rot&&producer)rot={old:producer,next:new Sess(null),t:Date.now()}}
+function swap(){const r=rot;if(!r)return;rot=null;closeDraft();producer=r.next;lastText=Date.now();dedupeUntil=Date.now()+15000;r.old.close()}
+setInterval(()=>{
+  $('#lvl i').style.width=Math.min(100,level*500)+'%';level*=0.4;
+  if(!running)return;
+  save('was',Date.now());
+  const now=Date.now();
+  if(!micFixing&&now-lastChunk>3000)fixMic('không có âm thanh');
+  if(producer&&producer.ready&&!rot&&now-producer.t0>510000)rotate();
+  if(rot&&rot.next.ready&&now-rot.t>20000)swap();
+  if(rot&&!rot.next.ready&&now-rot.t>30000){rot.next.close();rot=null}
+  if(producer&&producer.ready&&!rot&&lastSpeech>lastText+12000){status('Máy chủ ngừng nghe, đang nối lại…','wait',3000);replace(0)}
+  refresh();
+},500);
+
+/* transcript → live, self-correcting translation */
 const words=s=>s.toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(Boolean);
 function dedupe(t){
   if(Date.now()>dedupeUntil)return t;
@@ -197,56 +226,95 @@ function dedupe(t){
   for(let n=Math.min(a.length,b.length);n>=3;n--)if(a.slice(-n).join(' ')===b.slice(0,n).join(' ')){const o=t.trim().split(/\s+/);let c=0,i=0;for(;i<o.length&&c<n;i++)c+=words(o[i]).length;return o.slice(i).join(' ')}
   return t;
 }
-function final(s,text){
-  if(rot){if(s===rot.next)return;if(s===rot.old){add(text);if(rot.next.ready)swap();return}}
-  if(s===producer)add(text);
+let cur=null,cut=0;
+const mkSeg=(src,draft)=>({id:Math.random().toString(36).slice(2,9),src,tgt:'',lang:dir==='en-vi'?'en':'vi',draft,ver:0,shown:0,busy:false,want:false,lastN:0,lastT:0});
+function interim(text){
+  const w=text.trim().split(/\s+/).filter(Boolean);
+  if(w.length<cut)cut=0;
+  // very long monologue: lock in finished sentences so the draft stays short
+  if(w.length-cut>40){let end=-1;for(let i=w.length-4;i>cut+10;i--)if(/[.?!;]["')]?$/.test(w[i])){end=i;break}
+    if(end>0){const part=w.slice(cut,end+1).join(' ');cut=end+1;if(cur){cur.src=part;finish(cur);cur=null}else commit(part)}}
+  const rest=w.slice(cut).join(' ');
+  if(!rest)return;
+  if(!cur){cur=mkSeg(rest,true);segs.push(cur)}else cur.src=rest;
+  draw(cur);
+  const n=words(rest).length;
+  if(n-cur.lastN>=3||Date.now()-cur.lastT>2500&&n>cur.lastN){cur.want=true;pumpDraft(cur)}
 }
-function add(text){
-  $('#live').textContent='';
-  const t=dedupe(text).trim();if(!t)return;
-  recent.push(...words(t));if(recent.length>200)recent=recent.slice(-120);
-  const s={id:Math.random().toString(36).slice(2,9),src:t,tgt:'',lang:dir==='en-vi'?'en':'vi'};
-  segs.push(s);draw(s);translate(s);
+function pumpDraft(s){
+  if(!s.draft||s.busy||!s.want)return;
+  const gap=1100-(Date.now()-s.lastT);if(gap>0){setTimeout(()=>pumpDraft(s),gap);return}
+  s.want=false;s.busy=true;s.lastT=Date.now();s.lastN=words(s.src).length;const v=++s.ver,src=s.src;
+  tr(src,s.lang,ctxOf(s)).then(t=>{if(s.draft&&v>s.shown&&t){s.shown=v;s.tgt=t;draw(s)}}).catch(()=>{}).finally(()=>{s.busy=false;pumpDraft(s)});
 }
+function final(sess,text){
+  if(rot){if(sess===rot.next)return;if(sess===rot.old){take(text);if(rot.next.ready)swap();return}}
+  if(sess===producer)take(text);
+}
+function take(text){
+  const w=text.trim().split(/\s+/).filter(Boolean);
+  const t=dedupe(w.slice(Math.min(cut,w.length)).join(' ')).trim();cut=0;
+  if(!t){if(cur){segs.splice(segs.indexOf(cur),1);document.getElementById('s'+cur.id)?.remove();cur=null}return}
+  if(cur){cur.src=t;finish(cur);cur=null}else commit(t);
+}
+function commit(t){const s=mkSeg(t,false);segs.push(s);finish(s)}
+function closeDraft(){if(cur){finish(cur);cur=null}cut=0}
+function finish(s){
+  s.draft=false;s.want=false;s.err='';recent.push(...words(s.src));if(recent.length>200)recent=recent.slice(-120);
+  draw(s);const v=++s.ver,had=!!s.tgt;let acc='';
+  tr(s.src,s.lang,ctxOf(s),had?null:c=>{acc+=c;s.tgt=acc;draw(s)})
+    .then(t=>{if(t&&v>=s.shown){s.shown=v;s.tgt=t}})
+    .catch(e=>{if(!s.tgt)s.err=e.message})
+    .finally(()=>{draw(s);saveHist()});
+}
+const ctxOf=s=>{const i=segs.indexOf(s);return segs.slice(Math.max(0,i-3),i).map(x=>x.src)};
 
-/* translation (Google Gemini, streamed) */
 let noThink=true;
-async function translate(s){
-  const from=s.lang==='en'?'English':'Vietnamese',to=s.lang==='en'?'Vietnamese':'English';
-  const terms=gl.filter(g=>has(s.src,s.lang==='en'?g.en:g.vi)).map(g=>s.lang==='en'?g.en+' => '+g.vi:g.vi+' => '+g.en);
-  const i=segs.indexOf(s),ctx=segs.slice(Math.max(0,i-3),i).map(x=>x.src);
-  let p='';if(terms.length)p+='Glossary (must use):\n'+terms.join('\n')+'\n\n';if(ctx.length)p+='Previous context (do not translate):\n'+ctx.join('\n')+'\n\n';p+='Translate:\n'+s.src;
-  const sys=`You are a professional simultaneous interpreter at a medical conference. Translate from ${from} to ${to}. Output ONLY the translation, no notes. Be faithful, natural and concise. Use the glossary exactly. Keep drug names, numbers, units and abbreviations accurate.${to==='Vietnamese'?' Use standard Vietnamese medical terminology.':''}`;
-  try{
-    const body={systemInstruction:{parts:[{text:sys}]},contents:[{role:'user',parts:[{text:p}]}],generationConfig:Object.assign({temperature:0.2,maxOutputTokens:1024},noThink?{thinkingConfig:{thinkingBudget:0}}:{})};
-    const r=await fetch(API+'models/'+encodeURIComponent(mtModel)+':streamGenerateContent?alt=sse',{method:'POST',headers:GH(),body:JSON.stringify(body)});
-    if(!r.ok){if(r.status===400&&noThink){noThink=false;return translate(s)}throw new Error(r.status===429?'Hết lượt miễn phí của Google (429)':'Lỗi '+r.status)}
-    const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
-    for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let k;
-      while((k=buf.indexOf('\n'))>=0){const l=buf.slice(0,k).trim();buf=buf.slice(k+1);if(!l.startsWith('data:'))continue;try{const j=JSON.parse(l.slice(5));for(const x of(j.candidates?.[0]?.content?.parts||[]))if(x.text&&!x.thought){s.tgt+=x.text;draw(s)}}catch(e){}}}
-    s.tgt=s.tgt.trim();if(!s.tgt)throw new Error('Không có bản dịch');
-  }catch(e){s.err=e.message==='Failed to fetch'?'Mất mạng, chưa dịch được':e.message}
-  draw(s);saveHist();
+async function tr(src,lang,ctx,onChunk){
+  const from=lang==='en'?'English':'Vietnamese',to=lang==='en'?'Vietnamese':'English';
+  const terms=gl.filter(g=>has(src,lang==='en'?g.en:g.vi)).map(g=>lang==='en'?g.en+' => '+g.vi:g.vi+' => '+g.en);
+  let p='';if(terms.length)p+='Glossary (must use):\n'+terms.join('\n')+'\n\n';if(ctx.length)p+='Previous context (do not translate):\n'+ctx.join('\n')+'\n\n';p+='Translate:\n'+src;
+  const sys=`You are a professional simultaneous interpreter at a medical conference. Translate from ${from} to ${to}. The text may be an unfinished sentence that is still being spoken: translate exactly what is there, do not complete or guess the rest. Output ONLY the translation, no notes. Be faithful, natural and concise. Use the glossary exactly. Keep drug names, numbers, units and abbreviations accurate.${to==='Vietnamese'?' Use standard Vietnamese medical terminology.':''}`;
+  const body={systemInstruction:{parts:[{text:sys}]},contents:[{role:'user',parts:[{text:p}]}],generationConfig:Object.assign({temperature:0.2,maxOutputTokens:1024},noThink?{thinkingConfig:{thinkingBudget:0}}:{})};
+  let r;
+  try{r=await fetch(API+'models/'+encodeURIComponent(mtModel)+':streamGenerateContent?alt=sse',{method:'POST',headers:GH(),body:JSON.stringify(body)})}
+  catch(e){throw new Error('Mất mạng, chưa dịch được')}
+  if(!r.ok){if(r.status===400&&noThink){noThink=false;return tr(src,lang,ctx,onChunk)}throw new Error(r.status===429?'Hết lượt dịch miễn phí của Google (429)':'Lỗi dịch '+r.status)}
+  const rd=r.body.getReader(),dec=new TextDecoder();let buf='',out='';
+  for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let k;
+    while((k=buf.indexOf('\n'))>=0){const l=buf.slice(0,k).trim();buf=buf.slice(k+1);if(!l.startsWith('data:'))continue;try{const j=JSON.parse(l.slice(5));for(const x of(j.candidates?.[0]?.content?.parts||[]))if(x.text&&!x.thought){out+=x.text;onChunk&&onChunk(x.text)}}catch(e){}}}
+  return out.trim();
 }
 
 /* start / stop */
 async function start(){
   if(!key.trim()){$('#cfg').click();status('Dán API key Google vào ô cuối rồi bấm Lưu');return}
   status('Đang mở micro…','wait');
-  try{await micOn()}catch(e){status('Chưa được phép dùng micro');alert('Cần cho phép dùng micro để nghe. Lỗi: '+e.message);return}
-  try{await pickModels()}catch(e){micOff();status(e.message);return}
-  running=true;fails=0;auth='';ring=[];producer=new Sess(null);refresh();
+  try{await micOn()}catch(e){status('Chưa được phép dùng micro','err',8000);return}
+  try{await pickModels()}catch(e){micOff();status(e.message,'err',10000);return}
+  running=true;fails=0;auth='';ring=[];cut=0;cur=null;lastText=lastSpeech=Date.now();msgUntil=0;
+  producer=new Sess(null);refresh();
   try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
 }
-function stop(msg){running=false;for(const s of[...sessions])s.close();producer=null;rot=null;micOff();try{wake&&wake.release()}catch(e){}$('#live').textContent='';refresh();if(msg)status(msg)}
+function stop(msg){
+  running=false;closeDraft();for(const s of[...sessions])s.close();producer=null;rot=null;micOff();
+  try{wake&&wake.release()}catch(e){}
+  if(!msg)save('was',0);
+  refresh();if(msg)status(msg,'err',60000);
+}
 $('#go').onclick=()=>running?stop():start();
-$('#dir').onclick=()=>{dir=dir==='en-vi'?'vi-en':'en-vi';save('dir',dir);setDir();if(running)rotate()};
+$('#dir').onclick=()=>{dir=dir==='en-vi'?'vi-en':'en-vi';save('dir',dir);setDir();if(running){closeDraft();replace(0)}};
 $('#cfg').onclick=()=>{$('#gl').value=glText;$('#fs').value=fs;$('#key').value=key;$('#dlg').showModal()};
 $('#fs').oninput=e=>document.documentElement.style.setProperty('--fs',e.target.value+'px');
 $('#ok').onclick=()=>{glText=$('#gl').value;fs=+$('#fs').value;const k=$('#key').value.trim();if(k&&k!==key){key=k;asrModel=mtModel='';save('asr','');save('mt','')}save('gl',glText);save('fs',fs);save('key',key);parseGl();$('#dlg').close();if(running)rotate()};
-$('#clr').onclick=()=>{segs=[];save('hist',[]);feed.innerHTML='';$('#dlg').close()};
-document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&running){try{wake=await navigator.wakeLock?.request('screen')}catch(e){}if(ac&&ac.state!=='running')ac.resume()}});
-setDir();drawAll();refresh();setInterval(loop,1000);
+$('#clr').onclick=()=>{segs=[];cur=null;save('hist',[]);feed.innerHTML='';$('#dlg').close()};
+document.addEventListener('visibilitychange',async()=>{
+  if(document.visibilityState!=='visible'||!running)return;
+  try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
+  if(!stream||!stream.getAudioTracks().some(t=>t.readyState==='live'))fixMic('quay lại app');else if(ac&&ac.state!=='running')ac.resume().catch(()=>{});
+});
+setDir();drawAll();refresh();
+if(load('was',0)>Date.now()-15*60000)status('Trang vừa bị tải lại. Bấm “Nghe tiếp”.','wait',60000);
 }
 </script>
 </body>
