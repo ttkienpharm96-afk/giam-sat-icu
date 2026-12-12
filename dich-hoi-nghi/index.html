@@ -156,7 +156,7 @@ area under the curve = diện tích dưới đường cong
 continuous infusion = truyền liên tục
 ventriculitis = viêm não thất`;
 let key=load('key',''),glText=load('gl',GL0),dir=load('dir','en-vi'),fs=load('fs2',20);
-let segs=load('hist',[]).filter(s=>s.tgt),asrModel=load('asr',''),mtModel=load('mt','');
+let segs=load('hist',[]).filter(s=>s.src).map(s=>s.tgt?s:Object.assign(s,{err:'Chưa dịch được'})),asrModel=load('asr',''),mtModel=load('mt','');
 document.documentElement.style.setProperty('--fs',fs+'px');
 
 /* glossary */
@@ -180,7 +180,7 @@ function draw(s){
   if(a)EN.scrollTop=EN.scrollHeight;if(b)VI.scrollTop=VI.scrollHeight;
 }
 function drawAll(){if(segs.length){EN.innerHTML='';VI.innerHTML='';segs.forEach(draw);EN.scrollTop=EN.scrollHeight;VI.scrollTop=VI.scrollHeight}}
-let hT=0;const saveHist=()=>{clearTimeout(hT);hT=setTimeout(()=>save('hist',segs.filter(s=>!s.draft&&s.tgt).slice(-300).map(({id,src,tgt,lang})=>({id,src,tgt,lang}))),800)};
+let hT=0;const saveHist=()=>{clearTimeout(hT);hT=setTimeout(()=>save('hist',segs.filter(s=>!s.draft&&s.src).slice(-3000).map(({id,src,tgt,lang})=>({id,src,tgt,lang}))),800)};
 function setDir(){document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b.dataset.d===dir))}
 document.querySelector('.seg').onclick=e=>{const b=e.target.closest('[data-d]');if(b&&b.dataset.d!==dir)$('#dir').click()};
 let msgUntil=0;
@@ -354,12 +354,16 @@ function finish(s,tries){
   if(!tries){s.draft=false;s.want=false;recent.push(...words(s.src));if(recent.length>600)recent=recent.slice(-400)}
   s.err='';draw(s);const v=++s.ver,had=!!s.tgt;let acc='';
   tr(s.src,s.lang,ctxOf(s),had?null:c=>{acc+=c;s.tgt=acc;draw(s)})
-    .then(t=>{if(t&&v>=s.shown){s.shown=v;s.tgt=t}})
+    .then(t=>{if(t&&v>=s.shown){s.shown=v;s.tgt=t;s.err=''}retryFailed(s)})
     .catch(e=>{
       if(e.wait&&(tries||0)<8){if(!s.tgt)s.err='Đang chờ Google cho dịch tiếp…';draw(s);setTimeout(()=>finish(s,(tries||0)+1),e.wait);return}
       if(!s.tgt)s.err=e.wait?'Đã hết lượt miễn phí trong ngày của Google. Cần bật Billing để dịch tiếp.':e.message})
     .finally(()=>{draw(s);saveHist()});
 }
+/* once Google answers again, translate any sentence that was left untranslated */
+let retrying=false;
+function retryFailed(ok){if(retrying)return;const bad=segs.filter(x=>x!==ok&&!x.draft&&!x.tgt&&x.err&&!x.err.startsWith('Đang chờ'));if(!bad.length)return;retrying=true;
+  (async()=>{for(const x of bad){x.err='Đang dịch bù…';draw(x);try{const t=await tr(x.src,x.lang,ctxOf(x));if(t){x.tgt=t;x.err=''}else x.err='Chưa dịch được'}catch(e){x.err=e.wait?'Đang chờ Google cho dịch tiếp…':e.message;draw(x);break}draw(x)}saveHist();retrying=false})()}
 /* rate limit handling: slow down drafts after a 429, speed back up gradually */
 let draftGap=1100,coolUntil=0;
 setInterval(()=>{if(Date.now()>coolUntil+60000&&draftGap>1100)draftGap=Math.max(1100,draftGap-500)},15000);
