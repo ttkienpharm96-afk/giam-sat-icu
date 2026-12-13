@@ -131,7 +131,7 @@ details .row{margin-top:10px}
       <label for="key">API key Google</label>
       <input id="key" type="password" autocomplete="off">
       <div class="row" hidden><button id="clr">Xoá lịch sử dịch</button></div>
-      <p style="color:var(--dim);font-size:12px;margin:12px 0 0">Phiên bản 2026-12-13e</p>
+      <p id="tierInfo" style="color:var(--dim);font-size:12px;margin:12px 0 0"></p><p style="color:var(--dim);font-size:12px;margin:4px 0 0">Phiên bản 2026-12-13f</p>
     </details>
   </div>
 </dialog>
@@ -677,6 +677,13 @@ function closeDraft(){if(cur){finish(cur);cur=null}cut=0}
 /* ---- translation engine: paced requests, each one covers everything still pending ---- */
 function finish(s){s.draft=false;recent.push(...words(s.src));if(recent.length>600)recent=recent.slice(-400);draw(s)}
 const lim={};
+/* plan profile: 0 = free tier, 1 = paid Tier 1 (detected automatically from how many calls go through) */
+let tier=load('tier',0);
+const P=()=>tier?{w:2,ms:800,ctx:6,busy:3,max:300,fix:true}:{w:3,ms:2500,ctx:2,busy:2,max:120,fix:false};
+function setTier(t){if(t===tier)return;tier=t;save('tier',t);
+  if(t&&mtModel){const l=L(mtModel);l.rpm=Math.max(l.rpm,60);l.cap=0;save('rpm2_'+mtModel,l.rpm);save('cap_'+mtModel,0)}
+  showTier()}
+function showTier(){const e=$('#tierInfo');if(e)e.textContent='Gói đang dùng: '+(tier?'trả phí (Tier 1) – dịch dày hơn, ngữ cảnh dài hơn':'miễn phí')+' · tự nhận biết'}
 function L(m){return lim[m]||(lim[m]={rpm:load('rpm2_'+m,10),t:[],cool:0,hit:0,next:0,cap:load('cap_'+m,0),capAt:load('capAt_'+m,0),dayUntil:load('day_'+m,0)})}
 /* daily quota resets at midnight Pacific time = 08:00 UTC in winter (15:00 Vietnam) */
 function nextReset(){const d=new Date();d.setUTCHours(8,0,0,0);if(d<=new Date())d.setUTCDate(d.getUTCDate()+1);return d.getTime()}
@@ -687,20 +694,21 @@ function ready(m){const l=L(m),n=Date.now();
   return n>=l.cool&&n>=l.next&&used(m)<l.rpm}
 function spend(m){const l=L(m);l.t.push(Date.now());l.next=Date.now()+Math.floor(60000/l.rpm*0.9)}
 function hit429(m,w,body){const l=L(m),n=Date.now();l.cool=n+w;l.hit=n;
-  if(/PerDay/i.test(body||'')){l.dayUntil=nextReset();save('day_'+m,l.dayUntil);return}
+  if(/PerDay/i.test(body||'')){l.dayUntil=nextReset();save('day_'+m,l.dayUntil);if(m===mtModel)setTier(0);return}
+  if(m===mtModel&&tier&&used(m)<=16)setTier(0);
   l.cap=Math.max(3,Math.min(l.rpm,used(m))-1);l.capAt=n;l.rpm=l.cap;save('rpm2_'+m,l.rpm);save('cap_'+m,l.cap);save('capAt_'+m,n)}
-setInterval(()=>{const n=Date.now();for(const m in lim){const l=lim[m];const capped=l.cap&&n-l.capAt<15*60000;if(n-l.hit>60000&&used(m)>=l.rpm-1&&l.rpm<120&&!(capped&&l.rpm>=l.cap)){l.rpm+=capped?1:2;save('rpm2_'+m,l.rpm)}}},20000);
+setInterval(()=>{const n=Date.now();for(const m in lim){const l=lim[m];const capped=l.cap&&n-l.capAt<15*60000;if(n-l.hit>60000&&used(m)>=l.rpm-1&&l.rpm<P().max&&!(capped&&l.rpm>=l.cap)){l.rpm+=tier?10:capped?1:2;save('rpm2_'+m,l.rpm)}}},20000);
 const norm=s=>words(s||'').join(' ');
 const needs=s=>!s.inflight&&s.src&&norm(s.doneSrc)!==norm(s.src);
 let busy=0;
 setInterval(()=>{
-  if(busy>=2||!mtModel)return;
+  const pf=P();if(busy>=pf.busy||!mtModel)return;
   let finals=[],draft=null;
   for(let i=Math.max(0,segs.length-400);i<segs.length;i++){const s=segs[i];if(!needs(s))continue;if(s.draft)draft=s;else if(finals.length<8)finals.push(s)}
   const batch=finals.slice();
-  if(draft&&(words(draft.src).length-(draft.lastN||0)>=3||Date.now()-(draft.lastT||0)>2500))batch.push(draft);
+  if(draft&&(words(draft.src).length-(draft.lastN||0)>=pf.w||Date.now()-(draft.lastT||0)>pf.ms))batch.push(draft);
   if(!batch.length)return;
-  const order=(finals.length?[fModel,mtModel]:[mtModel,fModel]).filter(x=>x&&!dayOut(x));
+  const order=(tier?[mtModel]:finals.length?[fModel,mtModel]:[mtModel,fModel]).filter(x=>x&&!dayOut(x));
   const m=order.find(x=>x&&ready(x));if(!m)return;
   send(batch,m);
 },250);
@@ -718,7 +726,7 @@ async function send(batch,m){
   }catch(e){}
   finally{for(const x of snap)x.s.inflight=false;busy--}
 }
-const ctxBefore=s=>{const i=segs.indexOf(s);return segs.slice(Math.max(0,i-2),i).map(x=>x.src)};
+const ctxBefore=s=>{const i=segs.indexOf(s);return segs.slice(Math.max(0,i-P().ctx),i).map(x=>x.src)};
 const thinkOff={};
 async function trBatch(items,lang,ctx,model){
   const noThink=!thinkOff[model];
@@ -728,7 +736,7 @@ async function trBatch(items,lang,ctx,model){
   let p='';if(terms.length)p+='Glossary (must use):\n'+terms.join('\n')+'\n\n';
   if(ctx.length)p+='Earlier speech, for context only (do not translate):\n'+ctx.join('\n')+'\n\n';
   p+='Segments to translate:\n'+items.map((x,i)=>'['+(i+1)+']'+(x.partial?' (unfinished, still being spoken)':'')+' '+x.src).join('\n');
-  const sys=`You are a professional simultaneous interpreter at a medical conference (clinical pharmacy, pharmacokinetics, antibiotics). Translate each segment from ${from} to ${to}, keeping the order. Return ONLY a JSON array of strings with exactly ${items.length} item(s), one translation per segment. Segments marked unfinished are still being spoken: translate exactly what is there, never complete or guess the rest. Omit filler words (um, uh, you know, like). Never add facts, diagnoses or conditions that are not in the source; if a segment seems garbled by speech recognition, translate it literally instead of guessing. Be faithful, natural and concise. Use the glossary exactly. Keep drug names, numbers, units and abbreviations accurate.${to==='Vietnamese'?' Use standard Vietnamese medical terminology as used in Vietnamese hospitals.':''}`;
+  const sys=`You are a professional simultaneous interpreter at a medical conference (clinical pharmacy, pharmacokinetics, antibiotics). Translate each segment from ${from} to ${to}, keeping the order. Return ONLY a JSON array of strings with exactly ${items.length} item(s), one translation per segment. Segments marked unfinished are still being spoken: translate exactly what is there, never complete or guess the rest. Omit filler words (um, uh, you know, like). Never add facts, diagnoses or conditions that are not in the source; if a segment seems garbled by speech recognition, translate it literally instead of guessing. Be faithful, natural and concise. Use the glossary exactly. Keep drug names, numbers, units and abbreviations accurate.${P().fix?' The source comes from speech recognition: when a word is clearly a misheard drug name, unit or glossary term (judging from the context), translate the intended term; otherwise keep the source meaning.':''}${to==='Vietnamese'?' Use standard Vietnamese medical terminology as used in Vietnamese hospitals.':''}`;
   const gc={temperature:0.2,maxOutputTokens:2048,responseMimeType:'application/json',responseSchema:{type:'ARRAY',items:{type:'STRING'}}};
   if(noThink)gc.thinkingConfig={thinkingBudget:0};
   let r;
@@ -742,7 +750,8 @@ async function trBatch(items,lang,ctx,model){
     clearTimeout(tmo);throw new Error('http '+r.status);
   }
   let j;try{j=await r.json()}finally{clearTimeout(tmo)}
-  {const l=L(model);if(l.dayUntil){l.dayUntil=0;l.cap=0;save('day_'+model,0);save('cap_'+model,0)}}
+  {const l=L(model),n=Date.now();if(l.dayUntil){if(n<l.dayUntil&&model===mtModel)setTier(1);l.dayUntil=0;l.cap=0;save('day_'+model,0);save('cap_'+model,0)}
+   l.ok=(l.ok||[]).filter(x=>n-x<60000);l.ok.push(n);if(model===mtModel&&!tier&&l.ok.length>16)setTier(1)}
   const txt=((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).filter(x=>!x.thought).map(x=>x.text||'').join('');
   let arr;try{arr=JSON.parse(txt.replace(/^```(json)?|```$/g,'').trim())}catch(e){arr=null}
   if(!Array.isArray(arr))arr=items.length===1?[txt]:[];
@@ -778,7 +787,7 @@ $('#add').onclick=()=>{$('#q').value='';rows.push({en:'',vi:''});drawRows();cons
 $('#bulkAdd').onclick=()=>{const t=$('#bulk').value;t.split(/\r?\n/).map(l=>l.split(/\s*(?:=>|->|=|\t)\s*/)).filter(p=>p.length>=2&&p[0].trim()&&p[1].trim()).forEach(p=>{const en=p[0].trim(),vi=p[1].trim(),ex=rows.find(r=>r.en.toLowerCase()===en.toLowerCase());if(ex)ex.vi=vi;else rows.push({en,vi})});$('#bulk').value='';drawRows()};
 $('#cfg').onclick=()=>{rows=gl.map(g=>({en:g.en,vi:g.vi}));$('#q').value='';drawRows();$('#fs').value=fs;$('#key').value=key;$('#dlg').showModal();document.activeElement&&document.activeElement.blur()};
 $('#fs').oninput=e=>document.documentElement.style.setProperty('--fs',e.target.value+'px');
-$('#ok').onclick=()=>{glText=rows.filter(r=>r.en.trim()&&r.vi.trim()).map(r=>r.en.trim()+' = '+r.vi.trim()).join('\n');fs=+$('#fs').value;const k=$('#key').value.trim();if(k&&k!==key){key=k;asrModel=mtModel=fModel='';save('asr','');save('mt','')}save('gl',glText);save('fs2',fs);save('key',key);parseGl();$('#dlg').close();if(running)rotate()};
+$('#ok').onclick=()=>{glText=rows.filter(r=>r.en.trim()&&r.vi.trim()).map(r=>r.en.trim()+' = '+r.vi.trim()).join('\n');fs=+$('#fs').value;const k=$('#key').value.trim();if(k&&k!==key){key=k;asrModel=mtModel=fModel='';save('asr','');save('mt','');tier=0;save('tier',0);showTier()}save('gl',glText);save('fs2',fs);save('key',key);parseGl();$('#dlg').close();if(running)rotate()};
 function clearPage(){segs=[];cur=null;save('hist',[]);EN.innerHTML='<div class="empty hint">Trang dịch đã được xoá.</div>';VI.innerHTML=''}
 $('#clr').onclick=()=>{clearPage();$('#dlg').close()};
 $('#x').onclick=()=>$('#dlg').close();
@@ -791,7 +800,7 @@ document.addEventListener('visibilitychange',async()=>{
   try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
   if(!stream||!stream.getAudioTracks().some(t=>t.readyState==='live'))fixMic('quay lại app');else if(ac&&ac.state!=='running')ac.resume().catch(()=>{});
 });
-const VER='2026-12-13e';
+const VER='2026-12-13f';showTier();
 async function checkUpdate(){if(running)return;try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'reload'});const m=(await r.text()).match(/const VER='([^']+)'/);if(m&&m[1]!==VER)location.reload()}catch(e){}}
 setTimeout(checkUpdate,1500);setInterval(checkUpdate,5*60000);
 setDir();drawAll();refresh();
