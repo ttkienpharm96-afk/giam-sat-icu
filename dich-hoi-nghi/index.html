@@ -131,7 +131,7 @@ details .row{margin-top:10px}
       <label for="key">API key Google</label>
       <input id="key" type="password" autocomplete="off">
       <div class="row" hidden><button id="clr">Xoá lịch sử dịch</button></div>
-      <p style="color:var(--dim);font-size:12px;margin:12px 0 0">Phiên bản 2026-12-13d</p>
+      <p style="color:var(--dim);font-size:12px;margin:12px 0 0">Phiên bản 2026-12-13e</p>
     </details>
   </div>
 </dialog>
@@ -680,9 +680,11 @@ const lim={};
 function L(m){return lim[m]||(lim[m]={rpm:load('rpm2_'+m,10),t:[],cool:0,hit:0,next:0,cap:load('cap_'+m,0),capAt:load('capAt_'+m,0),dayUntil:load('day_'+m,0)})}
 /* daily quota resets at midnight Pacific time = 08:00 UTC in winter (15:00 Vietnam) */
 function nextReset(){const d=new Date();d.setUTCHours(8,0,0,0);if(d<=new Date())d.setUTCDate(d.getUTCDate()+1);return d.getTime()}
-const dayOut=m=>!!m&&Date.now()<L(m).dayUntil;
+const dayOut=m=>!!m&&Date.now()<L(m).dayUntil&&Date.now()-(L(m).probe||0)<=10*60000;
 function used(m){const l=L(m),n=Date.now();l.t=l.t.filter(x=>n-x<60000);return l.t.length}
-function ready(m){const l=L(m),n=Date.now();return n>=l.dayUntil&&n>=l.cool&&n>=l.next&&used(m)<l.rpm}
+function ready(m){const l=L(m),n=Date.now();
+  if(n<l.dayUntil){if(n-(l.probe||0)>10*60000&&n>=l.cool){l.probe=n;return true}return false}
+  return n>=l.cool&&n>=l.next&&used(m)<l.rpm}
 function spend(m){const l=L(m);l.t.push(Date.now());l.next=Date.now()+Math.floor(60000/l.rpm*0.9)}
 function hit429(m,w,body){const l=L(m),n=Date.now();l.cool=n+w;l.hit=n;
   if(/PerDay/i.test(body||'')){l.dayUntil=nextReset();save('day_'+m,l.dayUntil);return}
@@ -740,6 +742,7 @@ async function trBatch(items,lang,ctx,model){
     clearTimeout(tmo);throw new Error('http '+r.status);
   }
   let j;try{j=await r.json()}finally{clearTimeout(tmo)}
+  {const l=L(model);if(l.dayUntil){l.dayUntil=0;l.cap=0;save('day_'+model,0);save('cap_'+model,0)}}
   const txt=((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).filter(x=>!x.thought).map(x=>x.text||'').join('');
   let arr;try{arr=JSON.parse(txt.replace(/^```(json)?|```$/g,'').trim())}catch(e){arr=null}
   if(!Array.isArray(arr))arr=items.length===1?[txt]:[];
@@ -788,7 +791,7 @@ document.addEventListener('visibilitychange',async()=>{
   try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
   if(!stream||!stream.getAudioTracks().some(t=>t.readyState==='live'))fixMic('quay lại app');else if(ac&&ac.state!=='running')ac.resume().catch(()=>{});
 });
-const VER='2026-12-13d';
+const VER='2026-12-13e';
 async function checkUpdate(){if(running)return;try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'reload'});const m=(await r.text()).match(/const VER='([^']+)'/);if(m&&m[1]!==VER)location.reload()}catch(e){}}
 setTimeout(checkUpdate,1500);setInterval(checkUpdate,5*60000);
 setDir();drawAll();refresh();
