@@ -131,7 +131,7 @@ details .row{margin-top:10px}
       <label for="key">API key Google</label>
       <input id="key" type="password" autocomplete="off">
       <div class="row" hidden><button id="clr">Xoá lịch sử dịch</button></div>
-      <p style="color:var(--dim);font-size:12px;margin:12px 0 0">Phiên bản 2026-12-13c</p>
+      <p style="color:var(--dim);font-size:12px;margin:12px 0 0">Phiên bản 2026-12-13d</p>
     </details>
   </div>
 </dialog>
@@ -457,14 +457,36 @@ cystic fibrosis = xơ nang
 neurosurgery = phẫu thuật thần kinh
 neurosurgical patients = bệnh nhân phẫu thuật thần kinh
 surgical prophylaxis = kháng sinh dự phòng phẫu thuật
-perioperative = quanh phẫu thuật`;
+perioperative = quanh phẫu thuật
+conventional = quy ước
+nomograms = các toán đồ
+gent = gentamicin
+tobra = tobramycin
+tober = tobramycin
+vanco = vancomycin
+megs per keg = mg/kg
+milligrams per kilogram = mg/kg
+Q8 hour = mỗi 8 giờ
+Q12 hour = mỗi 12 giờ
+Q24 hour = mỗi 24 giờ
+Q36 hour = mỗi 36 giờ
+Q48 hour = mỗi 48 giờ
+Barnes-Jewish nomogram = toán đồ Barnes-Jewish
+Urban-Craig nomogram = toán đồ Urban-Craig
+post-dose level = nồng độ sau liều
+cystatin C = cystatin C
+spinal cord injury = tổn thương tủy sống
+third spacing = thoát dịch khoang thứ ba
+synergy = hiệp đồng
+adaptive post-exposure resistance = đề kháng thích ứng sau phơi nhiễm
+dosing weight = cân nặng tính liều`;
 let key=load('key',''),glText=load('gl',GL0),dir=load('dir','en-vi'),fs=load('fs2',20);
 let segs=load('hist',[]).filter(s=>s.src).map(s=>Object.assign(s,{doneSrc:s.tgt?s.src:''})),asrModel=load('asr',''),mtModel=load('mt',''),fModel=load('fm','');
 document.documentElement.style.setProperty('--fs',fs+'px');
 
 /* glossary: add the built-in pack to an existing list once, keeping the user's own entries */
-if(load('glv',0)<2){const have=new Set(glText.split(/\r?\n/).map(l=>l.split(/\s*(?:=>|->|=|\t)\s*/)[0].trim().toLowerCase()).filter(Boolean));
-  const add=GL0.split('\n').filter(l=>!have.has(l.split('=')[0].trim().toLowerCase()));if(add.length)glText=(glText.trim()+'\n'+add.join('\n')).trim();save('gl',glText);save('glv',2)}
+if(load('glv',0)<3){const have=new Set(glText.split(/\r?\n/).map(l=>l.split(/\s*(?:=>|->|=|\t)\s*/)[0].trim().toLowerCase()).filter(Boolean));
+  const add=GL0.split('\n').filter(l=>!have.has(l.split('=')[0].trim().toLowerCase()));if(add.length)glText=(glText.trim()+'\n'+add.join('\n')).trim();save('gl',glText);save('glv',3)}
 /* glossary */
 let gl=[];
 function parseGl(){gl=glText.split(/\r?\n/).map(l=>l.split(/\s*(?:=>|->|=|\t)\s*/)).filter(p=>p.length>=2&&p[0].trim()&&p[1].trim()).map(p=>({en:p[0].trim(),vi:p[1].trim()}))}
@@ -499,7 +521,8 @@ function refresh(){
   if($('#go').dataset.l!==lbl){$('#go').dataset.l=lbl;$('#go').innerHTML=(running?ICS:ICM)+lbl}$('#go').classList.toggle('on',running);
   $('#tm').textContent=running&&startAt?'· '+fmt(Date.now()-startAt):'';
   if(Date.now()<msgUntil)return;
-  if(!running)status('Sẵn sàng');else if(producer&&producer.ready)status('Đang nghe','live');else status('Đang kết nối…','wait');
+  const out=running&&mtModel&&dayOut(mtModel)&&(!fModel||fModel===mtModel||dayOut(fModel));
+  if(!running)status('Sẵn sàng');else if(out)status('Đang nghe · hết hạn mức dịch hôm nay (mở lại lúc 15:00)','wait');else if(producer&&producer.ready)status('Đang nghe','live');else status('Đang kết nối…','wait');
 }
 
 /* Google API */
@@ -654,12 +677,17 @@ function closeDraft(){if(cur){finish(cur);cur=null}cut=0}
 /* ---- translation engine: paced requests, each one covers everything still pending ---- */
 function finish(s){s.draft=false;recent.push(...words(s.src));if(recent.length>600)recent=recent.slice(-400);draw(s)}
 const lim={};
-function L(m){return lim[m]||(lim[m]={rpm:load('rpm2_'+m,10),t:[],cool:0,hit:0,next:0})}
+function L(m){return lim[m]||(lim[m]={rpm:load('rpm2_'+m,10),t:[],cool:0,hit:0,next:0,cap:load('cap_'+m,0),capAt:load('capAt_'+m,0),dayUntil:load('day_'+m,0)})}
+/* daily quota resets at midnight Pacific time = 08:00 UTC in winter (15:00 Vietnam) */
+function nextReset(){const d=new Date();d.setUTCHours(8,0,0,0);if(d<=new Date())d.setUTCDate(d.getUTCDate()+1);return d.getTime()}
+const dayOut=m=>!!m&&Date.now()<L(m).dayUntil;
 function used(m){const l=L(m),n=Date.now();l.t=l.t.filter(x=>n-x<60000);return l.t.length}
-function ready(m){const l=L(m),n=Date.now();return n>=l.cool&&n>=l.next&&used(m)<l.rpm}
+function ready(m){const l=L(m),n=Date.now();return n>=l.dayUntil&&n>=l.cool&&n>=l.next&&used(m)<l.rpm}
 function spend(m){const l=L(m);l.t.push(Date.now());l.next=Date.now()+Math.floor(60000/l.rpm*0.9)}
-function hit429(m,w){const l=L(m);l.cool=Date.now()+w;l.hit=Date.now();l.rpm=Math.max(3,Math.min(l.rpm,used(m))-1);save('rpm2_'+m,l.rpm)}
-setInterval(()=>{const n=Date.now();for(const m in lim){const l=lim[m];if(n-l.hit>60000&&used(m)>=l.rpm-1&&l.rpm<120){l.rpm+=2;save('rpm2_'+m,l.rpm)}}},20000);
+function hit429(m,w,body){const l=L(m),n=Date.now();l.cool=n+w;l.hit=n;
+  if(/PerDay/i.test(body||'')){l.dayUntil=nextReset();save('day_'+m,l.dayUntil);return}
+  l.cap=Math.max(3,Math.min(l.rpm,used(m))-1);l.capAt=n;l.rpm=l.cap;save('rpm2_'+m,l.rpm);save('cap_'+m,l.cap);save('capAt_'+m,n)}
+setInterval(()=>{const n=Date.now();for(const m in lim){const l=lim[m];const capped=l.cap&&n-l.capAt<15*60000;if(n-l.hit>60000&&used(m)>=l.rpm-1&&l.rpm<120&&!(capped&&l.rpm>=l.cap)){l.rpm+=capped?1:2;save('rpm2_'+m,l.rpm)}}},20000);
 const norm=s=>words(s||'').join(' ');
 const needs=s=>!s.inflight&&s.src&&norm(s.doneSrc)!==norm(s.src);
 let busy=0;
@@ -670,7 +698,7 @@ setInterval(()=>{
   const batch=finals.slice();
   if(draft&&(words(draft.src).length-(draft.lastN||0)>=3||Date.now()-(draft.lastT||0)>2500))batch.push(draft);
   if(!batch.length)return;
-  const order=finals.length?[fModel,mtModel]:[mtModel,fModel];
+  const order=(finals.length?[fModel,mtModel]:[mtModel,fModel]).filter(x=>x&&!dayOut(x));
   const m=order.find(x=>x&&ready(x));if(!m)return;
   send(batch,m);
 },250);
@@ -698,19 +726,20 @@ async function trBatch(items,lang,ctx,model){
   let p='';if(terms.length)p+='Glossary (must use):\n'+terms.join('\n')+'\n\n';
   if(ctx.length)p+='Earlier speech, for context only (do not translate):\n'+ctx.join('\n')+'\n\n';
   p+='Segments to translate:\n'+items.map((x,i)=>'['+(i+1)+']'+(x.partial?' (unfinished, still being spoken)':'')+' '+x.src).join('\n');
-  const sys=`You are a professional simultaneous interpreter at a medical conference (clinical pharmacy, pharmacokinetics, antibiotics). Translate each segment from ${from} to ${to}, keeping the order. Return ONLY a JSON array of strings with exactly ${items.length} item(s), one translation per segment. Segments marked unfinished are still being spoken: translate exactly what is there, never complete or guess the rest. Omit filler words (um, uh, you know, like). Be faithful, natural and concise. Use the glossary exactly. Keep drug names, numbers, units and abbreviations accurate.${to==='Vietnamese'?' Use standard Vietnamese medical terminology as used in Vietnamese hospitals.':''}`;
+  const sys=`You are a professional simultaneous interpreter at a medical conference (clinical pharmacy, pharmacokinetics, antibiotics). Translate each segment from ${from} to ${to}, keeping the order. Return ONLY a JSON array of strings with exactly ${items.length} item(s), one translation per segment. Segments marked unfinished are still being spoken: translate exactly what is there, never complete or guess the rest. Omit filler words (um, uh, you know, like). Never add facts, diagnoses or conditions that are not in the source; if a segment seems garbled by speech recognition, translate it literally instead of guessing. Be faithful, natural and concise. Use the glossary exactly. Keep drug names, numbers, units and abbreviations accurate.${to==='Vietnamese'?' Use standard Vietnamese medical terminology as used in Vietnamese hospitals.':''}`;
   const gc={temperature:0.2,maxOutputTokens:2048,responseMimeType:'application/json',responseSchema:{type:'ARRAY',items:{type:'STRING'}}};
   if(noThink)gc.thinkingConfig={thinkingBudget:0};
   let r;
-  try{r=await fetch(API+'models/'+encodeURIComponent(model)+':generateContent',{method:'POST',headers:GH(),body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents:[{role:'user',parts:[{text:p}]}],generationConfig:gc})})}
-  catch(e){L(model).cool=Date.now()+2000;throw e}
+  const abt=new AbortController(),tmo=setTimeout(()=>abt.abort(),15000);
+  try{r=await fetch(API+'models/'+encodeURIComponent(model)+':generateContent',{signal:abt.signal,method:'POST',headers:GH(),body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents:[{role:'user',parts:[{text:p}]}],generationConfig:gc})})}
+  catch(e){clearTimeout(tmo);L(model).cool=Date.now()+2000;throw e}
   if(!r.ok){
     if(r.status===400&&noThink){thinkOff[model]=true;L(model).t.pop();return trBatch(items,lang,ctx,model)}
-    if(r.status===429){let w=8000;try{const d=(await r.text()).match(/"retryDelay":\s*"(\d+(?:\.\d+)?)s"/);if(d)w=Math.ceil(+d[1]*1000)+500}catch(e){}hit429(model,w)}
+    if(r.status===429){let w=8000,bt='';try{bt=await r.text();const d=bt.match(/"retryDelay":\s*"(\d+(?:\.\d+)?)s"/);if(d)w=Math.ceil(+d[1]*1000)+500}catch(e){}hit429(model,w,bt)}
     else L(model).cool=Date.now()+3000;
-    throw new Error('http '+r.status);
+    clearTimeout(tmo);throw new Error('http '+r.status);
   }
-  const j=await r.json();
+  let j;try{j=await r.json()}finally{clearTimeout(tmo)}
   const txt=((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).filter(x=>!x.thought).map(x=>x.text||'').join('');
   let arr;try{arr=JSON.parse(txt.replace(/^```(json)?|```$/g,'').trim())}catch(e){arr=null}
   if(!Array.isArray(arr))arr=items.length===1?[txt]:[];
@@ -759,7 +788,7 @@ document.addEventListener('visibilitychange',async()=>{
   try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
   if(!stream||!stream.getAudioTracks().some(t=>t.readyState==='live'))fixMic('quay lại app');else if(ac&&ac.state!=='running')ac.resume().catch(()=>{});
 });
-const VER='2026-12-13c';
+const VER='2026-12-13d';
 async function checkUpdate(){if(running)return;try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'reload'});const m=(await r.text()).match(/const VER='([^']+)'/);if(m&&m[1]!==VER)location.reload()}catch(e){}}
 setTimeout(checkUpdate,1500);setInterval(checkUpdate,5*60000);
 setDir();drawAll();refresh();
