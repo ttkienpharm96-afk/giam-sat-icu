@@ -131,6 +131,7 @@ details .row{margin-top:10px}
       <label for="key">API key Google</label>
       <input id="key" type="password" autocomplete="off">
       <div class="row" hidden><button id="clr">Xoá lịch sử dịch</button></div>
+      <p style="color:var(--dim);font-size:12px;margin:12px 0 0">Phiên bản 2026-12-13b</p>
     </details>
   </div>
 </dialog>
@@ -156,7 +157,7 @@ area under the curve = diện tích dưới đường cong
 continuous infusion = truyền liên tục
 ventriculitis = viêm não thất`;
 let key=load('key',''),glText=load('gl',GL0),dir=load('dir','en-vi'),fs=load('fs2',20);
-let segs=load('hist',[]).filter(s=>s.src).map(s=>s.tgt?s:Object.assign(s,{err:'Chưa dịch được'})),asrModel=load('asr',''),mtModel=load('mt',''),fModel=load('fm','');
+let segs=load('hist',[]).filter(s=>s.src).map(s=>s.tgt?s:Object.assign(s,{fail:true})),asrModel=load('asr',''),mtModel=load('mt',''),fModel=load('fm','');
 document.documentElement.style.setProperty('--fs',fs+'px');
 
 /* glossary */
@@ -169,7 +170,7 @@ const has=(t,w)=>new RegExp('(?<![\\p{L}\\p{N}])'+reEsc(w)+'(?![\\p{L}\\p{N}])',
 /* screen */
 const EN=$('#en'),VI=$('#vi');
 const near=b=>b.scrollHeight-b.scrollTop-b.clientHeight<120;
-function sides(s){const t=s.err?s.err:(s.tgt||'…');return s.lang==='en'?{en:s.src,vi:t,ve:!!s.err}:{en:t,vi:s.src,ee:!!s.err}}
+function sides(s){const t=s.tgt||'…';return s.lang==='en'?{en:s.src,vi:t,ve:!!s.err}:{en:t,vi:s.src,ee:!!s.err}}
 function draw(s){
   const x=sides(s),a=near(EN),b=near(VI);
   $('.hint')?.remove();
@@ -331,13 +332,14 @@ function interim(text){
   if(!cur){cur=mkSeg(rest,true);segs.push(cur)}else cur.src=rest;
   draw(cur);
   const n=words(rest).length;
-  if(n-cur.lastN>=3||Date.now()-cur.lastT>2500&&n>cur.lastN){cur.want=true;pumpDraft(cur)}
+  if(n-cur.lastN>=4||Date.now()-cur.lastT>3000&&n>cur.lastN){cur.want=true;pumpDraft(cur)}
 }
 function pumpDraft(s){
   if(!s.draft||s.busy||!s.want)return;
-  const gap=Math.max(draftGap-(Date.now()-s.lastT),coolUntil-Date.now());if(gap>0){setTimeout(()=>pumpDraft(s),gap);return}
+  const wait=draftGap-(Date.now()-s.lastT);
+  if(wait>0||fq.length||!free(mtModel,4)){clearTimeout(s.tm);s.tm=setTimeout(()=>pumpDraft(s),Math.max(wait,700));return}
   s.want=false;s.busy=true;s.lastT=Date.now();s.lastN=words(s.src).length;const v=++s.ver,src=s.src;
-  tr(src,s.lang,ctxOf(s)).then(t=>{if(s.draft&&v>s.shown&&t){s.shown=v;s.tgt=t;draw(s)}}).catch(e=>{if(e.wait)s.want=true}).finally(()=>{s.busy=false;pumpDraft(s)});
+  tr(src,s.lang,ctxOf(s),null,mtModel).then(t=>{if(s.draft&&v>s.shown&&t){s.shown=v;s.tgt=t;draw(s)}}).catch(()=>{s.want=true}).finally(()=>{s.busy=false;pumpDraft(s)});
 }
 function final(sess,text){
   if(rot){if(sess===rot.next)return;if(sess===rot.old){take(text);if(rot.next.ready)swap();return}}
@@ -351,32 +353,38 @@ function take(text){
 }
 function commit(t){const s=mkSeg(t,false);segs.push(s);finish(s)}
 function closeDraft(){if(cur){finish(cur);cur=null}cut=0}
-function finish(s,tries){
-  if(!tries){s.draft=false;s.want=false;recent.push(...words(s.src));if(recent.length>600)recent=recent.slice(-400)}
-  s.err='';draw(s);const v=++s.ver,had=!!s.tgt;let acc='';
-  trFinal(s.src,s.lang,ctxOf(s),had?null:c=>{acc+=c;s.tgt=acc;draw(s)})
-    .then(t=>{if(t&&v>=s.shown){s.shown=v;s.tgt=t;s.err=''}retryFailed(s)})
-    .catch(e=>{
-      if(e.wait&&(tries||0)<8){if(!s.tgt)s.err='Đang chờ Google cho dịch tiếp…';draw(s);setTimeout(()=>finish(s,(tries||0)+1),e.wait);return}
-      if(!s.tgt)s.err=e.wait?'Đã hết lượt miễn phí trong ngày của Google. Cần bật Billing để dịch tiếp.':e.message})
-    .finally(()=>{draw(s);saveHist()});
+/* final sentences: queued, never dropped, spread across two models' quotas */
+const fq=[];let fBusy=0;
+function finish(s){
+  s.draft=false;s.want=false;s.fail=false;s.tries=0;recent.push(...words(s.src));if(recent.length>600)recent=recent.slice(-400);
+  draw(s);if(!fq.includes(s))fq.push(s);runQ();
 }
-/* once Google answers again, translate any sentence that was left untranslated */
-let retrying=false;
-function retryFailed(ok){if(retrying)return;const bad=segs.filter(x=>x!==ok&&!x.draft&&!x.tgt&&x.err&&!x.err.startsWith('Đang chờ'));if(!bad.length)return;retrying=true;
-  (async()=>{for(const x of bad){x.err='Đang dịch bù…';draw(x);try{const t=await trFinal(x.src,x.lang,ctxOf(x));if(t){x.tgt=t;x.err=''}else x.err='Chưa dịch được'}catch(e){x.err=e.wait?'Đang chờ Google cho dịch tiếp…':e.message;draw(x);break}draw(x)}saveHist();retrying=false})()}
-/* rate limit handling: slow down drafts after a 429, speed back up gradually */
-let draftGap=1100,coolUntil=0;
-setInterval(()=>{if(Date.now()>coolUntil+60000&&draftGap>1100)draftGap=Math.max(1100,draftGap-500)},15000);
+function pickModel(){if(fModel&&fModel!==mtModel&&free(fModel))return fModel;if(free(mtModel))return mtModel;return null}
+let qT=0;
+function runQ(){
+  while(fBusy<3&&fq.length){
+    const m=pickModel();if(!m){clearTimeout(qT);qT=setTimeout(runQ,500);return}
+    const s=fq.shift();fBusy++;const v=++s.ver,had=!!s.tgt;let acc='';
+    tr(s.src,s.lang,ctxOf(s),had?null:c=>{acc+=c;s.tgt=acc;draw(s)},m)
+      .then(t=>{if(t&&v>=s.shown){s.shown=v;s.tgt=t}requeueFailed()})
+      .catch(()=>{if(++s.tries<60)fq.unshift(s);else s.fail=true})
+      .finally(()=>{fBusy--;draw(s);saveHist();clearTimeout(qT);qT=setTimeout(runQ,0)});
+  }
+}
+function requeueFailed(){for(const x of segs)if(x.fail){x.fail=false;x.tries=0;fq.push(x)}}
+/* per-model request budget: learns the real per-minute limit and stays under it */
+let draftGap=1500;
+const lim={};
+function L(m){return lim[m]||(lim[m]={rpm:load('rpm_'+m,12),t:[],cool:0,chg:Date.now()})}
+function used(m){const l=L(m),n=Date.now();l.t=l.t.filter(x=>n-x<60000);return l.t.length}
+function free(m,reserve){const l=L(m);return Date.now()>=l.cool&&used(m)<l.rpm-(reserve||0)}
+function hit429(m,w){const l=L(m);l.cool=Date.now()+w;l.rpm=Math.max(3,Math.min(l.rpm,used(m))-1);l.chg=Date.now();save('rpm_'+m,l.rpm);draftGap=Math.min(5000,draftGap+700)}
+setInterval(()=>{const n=Date.now();for(const m in lim){const l=lim[m];if(n-l.chg>120000&&l.rpm<40){l.rpm++;l.chg=n;save('rpm_'+m,l.rpm)}}if(draftGap>1500&&Object.values(lim).every(l=>n-l.chg>60000))draftGap-=250},20000);
 const ctxOf=s=>{const i=segs.indexOf(s);return segs.slice(Math.max(0,i-3),i).map(x=>x.src)};
 
 const thinkOff={};
-async function trFinal(src,lang,ctx,onChunk){
-  if(fModel&&fModel!==mtModel){let got=false;try{return await tr(src,lang,ctx,onChunk&&(c=>{got=true;onChunk(c)}),fModel)}catch(e){if(got)throw e}}
-  return tr(src,lang,ctx,onChunk,mtModel);
-}
 async function tr(src,lang,ctx,onChunk,model){
-  model=model||mtModel;const lite=model===mtModel,noThink=!thinkOff[model];
+  model=model||mtModel;const noThink=!thinkOff[model];L(model).t.push(Date.now());
   const from=lang==='en'?'English':'Vietnamese',to=lang==='en'?'Vietnamese':'English';
   const terms=gl.filter(g=>has(src,lang==='en'?g.en:g.vi)).map(g=>lang==='en'?g.en+' => '+g.vi:g.vi+' => '+g.en);
   let p='';if(terms.length)p+='Glossary (must use):\n'+terms.join('\n')+'\n\n';if(ctx.length)p+='Previous context (do not translate):\n'+ctx.join('\n')+'\n\n';p+='Translate:\n'+src;
@@ -384,12 +392,10 @@ async function tr(src,lang,ctx,onChunk,model){
   const body={systemInstruction:{parts:[{text:sys}]},contents:[{role:'user',parts:[{text:p}]}],generationConfig:Object.assign({temperature:0.2,maxOutputTokens:1024},noThink?{thinkingConfig:{thinkingBudget:0}}:{})};
   let r;
   try{r=await fetch(API+'models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse',{method:'POST',headers:GH(),body:JSON.stringify(body)})}
-  catch(e){throw new Error('Mất mạng, chưa dịch được')}
+  catch(e){L(model).cool=Date.now()+2000;throw new Error('net')}
   if(!r.ok){if(r.status===400&&noThink){thinkOff[model]=true;return tr(src,lang,ctx,onChunk,model)}if(r.status===429){let w=8000;try{const j=await r.json();const d=JSON.stringify(j).match(/"retryDelay":"(\d+(?:\.\d+)?)s"/);if(d)w=Math.ceil(+d[1]*1000)+500}catch(e){}
-    if(!lite){const er=new Error('busy');er.busy=1;throw er}
-    coolUntil=Date.now()+w;draftGap=Math.min(6000,draftGap+1500);status('Google giới hạn tốc độ – tạm chậm lại '+Math.round(w/1000)+' giây','wait',w);
-    const er=new Error('429');er.wait=w;throw er}
-  throw new Error('Lỗi dịch '+r.status)}
+    hit429(model,w);const er=new Error('429');er.wait=w;throw er}
+  L(model).cool=Date.now()+3000;throw new Error('http '+r.status)}
   const rd=r.body.getReader(),dec=new TextDecoder();let buf='',out='';
   for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let k;
     while((k=buf.indexOf('\n'))>=0){const l=buf.slice(0,k).trim();buf=buf.slice(k+1);if(!l.startsWith('data:'))continue;try{const j=JSON.parse(l.slice(5));for(const x of(j.candidates?.[0]?.content?.parts||[]))if(x.text&&!x.thought){out+=x.text;onChunk&&onChunk(x.text)}}catch(e){}}}
@@ -437,6 +443,9 @@ document.addEventListener('visibilitychange',async()=>{
   try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
   if(!stream||!stream.getAudioTracks().some(t=>t.readyState==='live'))fixMic('quay lại app');else if(ac&&ac.state!=='running')ac.resume().catch(()=>{});
 });
+const VER='2026-12-13b';
+async function checkUpdate(){if(running)return;try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'reload'});const m=(await r.text()).match(/const VER='([^']+)'/);if(m&&m[1]!==VER)location.reload()}catch(e){}}
+setTimeout(checkUpdate,1500);setInterval(checkUpdate,5*60000);
 setDir();drawAll();refresh();
 if(load('was',0)>Date.now()-15*60000)status('Trang vừa bị tải lại. Bấm “Nghe tiếp”.','wait',60000);
 }
